@@ -1,0 +1,82 @@
+{
+  "exportedAt": "2026-07-02T04:00:00.000Z",
+  "exportedAtEpoch": 1782014400,
+  "query": "rate limit login endpoint",
+  "project": "acme-api",
+  "totalObservations": 2,
+  "totalSessions": 1,
+  "totalSummaries": 1,
+  "totalPrompts": 1,
+  "observations": [
+    {
+      "id": 101,
+      "memory_session_id": "sess-aaa",
+      "project": "acme-api",
+      "text": "This project rate-limits endpoints with the slowapi Limiter configured in api/limits.py; decorate handlers with @limiter.limit(\"5/minute\").",
+      "type": "convention",
+      "title": "rate limiting convention",
+      "subtitle": "api/limits.py",
+      "facts": "[\"uses slowapi\", \"limiter in api/limits.py\"]",
+      "narrative": "The team standardized on slowapi for per-route limits.",
+      "concepts": "[\"rate-limiting\", \"middleware\"]",
+      "files_read": "[\"api/limits.py\"]",
+      "files_modified": "[]",
+      "prompt_number": 3,
+      "discovery_tokens": 128,
+      "created_at": "2026-06-30T10:00:00.000Z",
+      "created_at_epoch": 1782000000
+    },
+    {
+      "id": 102,
+      "memory_session_id": "sess-aaa",
+      "project": "acme-api",
+      "text": "",
+      "type": "code-map",
+      "title": "login endpoint",
+      "subtitle": null,
+      "facts": null,
+      "narrative": "The /login endpoint lives in api/server.py and takes a LoginRequest pydantic model with email and password fields.",
+      "concepts": null,
+      "files_read": "[\"api/server.py\"]",
+      "files_modified": "[]",
+      "prompt_number": 3,
+      "discovery_tokens": 64,
+      "created_at": "2026-06-30T10:05:00.000Z",
+      "created_at_epoch": 1782000300
+    }
+  ],
+  "sessions": [
+    {
+      "id": "sess-aaa",
+      "project": "acme-api",
+      "started_at": "2026-06-30T09:59:00.000Z",
+      "sdk_version": "1.4.2",
+      "note": "this is SDK-session metadata, NOT a retrieved memory row"
+    }
+  ],
+  "summaries": [
+    {
+      "id": 201,
+      "memory_session_id": "sess-aaa",
+      "project": "acme-api",
+      "request": "Add a rate limiter to the login route.",
+      "investigated": "Existing slowapi setup in api/limits.py and the /login handler in api/server.py.",
+      "learned": "Handlers are decorated with @limiter.limit; the limiter reads the client IP via get_remote_address.",
+      "completed": "Drafted the decorator for /login.",
+      "next_steps": "Add a test that a 6th request within a minute returns 429.",
+      "notes": "Watch out for the reverse proxy: use X-Forwarded-For.",
+      "created_at": "2026-06-30T10:10:00.000Z",
+      "created_at_epoch": 1782000600
+    }
+  ],
+  "prompts": [
+    {
+      "id": 401,
+      "memory_session_id": "sess-aaa",
+      "text": "Earlier the user asked to make sure new endpoints have both rate limiting and input validation.",
+      "prompt_number": 2,
+      "created_at": "2026-06-30T09:58:00.000Z",
+      "created_at_epoch": 1781999880
+    }
+  ]
+}

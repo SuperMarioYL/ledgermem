@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ledgermem"
+version = "0.1.0"
+description = "Retrieval-attribution ledger for agent memory: prove which stored memory rows actually changed an agent's action, by leave-one-out replay ablation."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "supermario_leo", email = "leo.stack@outlook.com" }]
+keywords = [
+  "agent-memory",
+  "retrieval-attribution",
+  "ablation",
+  "claude-code",
+  "coding-agent",
+  "provenance",
+  "llm-observability",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Debuggers",
+  "Topic :: Utilities",
+]
+dependencies = [
+  "textual>=0.60,<1.0",
+  "click>=8.1,<9.0",
+  "httpx>=0.27,<1.0",
+  "pyyaml>=6.0,<7.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/SuperMarioYL/ledgermem"
+Repository = "https://github.com/SuperMarioYL/ledgermem"
+Issues = "https://github.com/SuperMarioYL/ledgermem/issues"
+
+[project.scripts]
+ledgermem = "ledgermem.cli:main"
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0,<9.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["ledgermem"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

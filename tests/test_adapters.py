@@ -1,0 +1,174 @@
+"""Tests for the concrete adapters + LedgerMem trace JSONL round-trip.
+
+Guards the claude-mem schema mapping (a previously caught drift): snake_case
+ObservationRow with ``text``/``narrative`` fallback + JSON-encoded
+``facts``/``concepts``; SessionSummaryRow content concatenated from
+``request``/``investigated``/``learned``/``completed``/``next_steps``/``notes``;
+``sessions[]`` skipped; mem0 ``{"results": [...]}`` -> ``memory``.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ledgermem.adapters.jsonl import (
+    ClaudeMemAdapter,
+    Mem0Adapter,
+    Trace,
+    get_adapter,
+    read_trace,
+    write_trace,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+CLAUDE_MEM_EXPORT = FIXTURES / "sample_claude_mem_export.json"
+TRACE = FIXTURES / "sample_turn.jsonl"
+
+
+# ---------------------------------------------------------------------------
+# claude-mem export.json
+# ---------------------------------------------------------------------------
+
+
+def test_claude_mem_maps_observation_text() -> None:
+    rows = ClaudeMemAdapter().load_rows(CLAUDE_MEM_EXPORT)
+    obs = [r for r in rows if r["role"] == "observation"]
+    # Two observations: id 101 has text; id 102 has empty text -> narrative fallback.
+    by_id = {r["external_id"]: r for r in obs}
+    assert by_id["101"]["content"].startswith("This project rate-limits")
+    # id 102 has text="" so it must fall back to narrative, NOT be dropped/blank.
+    assert by_id["102"]["content"].startswith("The /login endpoint lives")
+
+
+def test_claude_mem_decodes_json_encoded_facts_concepts() -> None:
+    rows = ClaudeMemAdapter().load_rows(CLAUDE_MEM_EXPORT)
+    obs101 = next(r for r in rows if r["external_id"] == "101")
+    # facts/concepts arrive as JSON-encoded strings; the adapter json.loads them.
+    assert obs101["raw_json"]["facts"] == ["uses slowapi", "limiter in api/limits.py"]
+    assert obs101["raw_json"]["concepts"] == ["rate-limiting", "middleware"]
+    # Null facts/concepts (id 102) decode to None without raising.
+    obs102 = next(r for r in rows if r["external_id"] == "102")
+    assert obs102["raw_json"]["facts"] is None
+    assert obs102["raw_json"]["concepts"] is None
+
+
+def test_claude_mem_summary_concatenates_fields() -> None:
+    rows = ClaudeMemAdapter().load_rows(CLAUDE_MEM_EXPORT)
+    summaries = [r for r in rows if r["role"] == "summary"]
+    assert len(summaries) == 1  # a text-only mapping would drop this entirely
+    content = summaries[0]["content"]
+    # Content is built from the SessionSummaryRow's fields, not text/narrative.
+    assert "Request: Add a rate limiter" in content
+    assert "Investigated:" in content
+    assert "Learned:" in content
+    assert "Next steps:" in content
+    assert "Notes:" in content
+
+
+def test_claude_mem_maps_prompt_row() -> None:
+    rows = ClaudeMemAdapter().load_rows(CLAUDE_MEM_EXPORT)
+    prompts = [r for r in rows if r["role"] == "prompt"]
+    assert len(prompts) == 1
+    assert prompts[0]["external_id"] == "401"
+    assert "rate limiting and input validation" in prompts[0]["content"]
+
+
+def test_claude_mem_skips_sessions_metadata() -> None:
+    rows = ClaudeMemAdapter().load_rows(CLAUDE_MEM_EXPORT)
+    # sessions[] is SDK metadata, never a memory row. 2 obs + 1 summary + 1 prompt.
+    assert len(rows) == 4
+    assert all(r["source"] == "claude-mem" for r in rows)
+    # No row should carry the sessions[] sdk_version marker.
+    assert all("sdk_version" not in r.get("raw_json", {}) for r in rows)
+
+
+# ---------------------------------------------------------------------------
+# mem0 get_all()
+# ---------------------------------------------------------------------------
+
+
+def test_mem0_maps_memory_field(tmp_path: Path) -> None:
+    dump = tmp_path / "mem0.json"
+    dump.write_text(
+        '{"results": ['
+        '{"id": "m1", "memory": "user likes pytest", "metadata": {}, '
+        '"created_at": "2026-07-01"},'
+        '{"id": "m2", "memory": "", "metadata": {}}'
+        ']}',
+        encoding="utf-8",
+    )
+    rows = Mem0Adapter().load_rows(dump)
+    # The blank-memory row is skipped; the good one maps memory -> content.
+    assert len(rows) == 1
+    assert rows[0]["content"] == "user likes pytest"
+    assert rows[0]["external_id"] == "m1"
+    assert rows[0]["role"] == "observation"
+    assert rows[0]["source"] == "mem0"
+
+
+def test_get_adapter_registry() -> None:
+    assert isinstance(get_adapter("claude-mem"), ClaudeMemAdapter)
+    assert isinstance(get_adapter("mem0"), Mem0Adapter)
+
+
+# ---------------------------------------------------------------------------
+# LedgerMem trace JSONL round-trip
+# ---------------------------------------------------------------------------
+
+
+def test_read_sample_trace() -> None:
+    trace = read_trace(TRACE)
+    assert trace.prompt.startswith("In api/server.py")
+    assert trace.turn_key == "sample-claude-code-turn-001"
+    assert trace.endpoint["seed"] == 42
+    assert len(trace.rows) == 7
+    # messages() renders a system memory block + user prompt.
+    messages = trace.messages()
+    assert messages[0]["role"] == "system"
+    assert messages[-1]["role"] == "user"
+    # Ablating one row drops it from the system block.
+    ablated = trace.messages(rows=trace.rows[1:])
+    assert trace.rows[0]["content"] not in ablated[0]["content"]
+
+
+def test_trace_write_read_round_trip(tmp_path: Path) -> None:
+    trace = Trace(
+        prompt="do the thing",
+        rows=[
+            {
+                "source": "mem0",
+                "role": "observation",
+                "content": "a fact",
+                "external_id": "x1",
+                "raw_json": {"id": "x1"},
+            }
+        ],
+        endpoint={"model": "gpt-4o-mini", "seed": 7, "temperature": 0.0},
+        turn_key="t-9",
+    )
+    path = write_trace(trace, tmp_path / "out.jsonl")
+    reloaded = read_trace(path)
+    assert reloaded.prompt == "do the thing"
+    assert reloaded.turn_key == "t-9"
+    assert reloaded.endpoint["seed"] == 7
+    assert len(reloaded.rows) == 1
+    assert reloaded.rows[0]["content"] == "a fact"
+
+
+def test_capture_from_claude_mem_export_persists_rows(tmp_path: Path) -> None:
+    from ledgermem import capture
+    from ledgermem.store import LedgerStore
+
+    ledger_path = str(tmp_path / "cap.db")
+    turn_id = capture.run_capture(
+        trace=str(CLAUDE_MEM_EXPORT), ledger_path=ledger_path, source="claude-mem"
+    )
+    store = LedgerStore.open(ledger_path)
+    try:
+        rows = store.get_memory_rows(turn_id)
+        # 2 obs + 1 summary + 1 prompt, sessions[] skipped.
+        assert len(rows) == 4
+        roles = sorted(r.role for r in rows)
+        assert roles == ["observation", "observation", "prompt", "summary"]
+    finally:
+        store.close()

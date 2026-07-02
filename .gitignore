@@ -1,0 +1,40 @@
+# byte-compiled / caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# virtual envs
+.venv/
+venv/
+env/
+
+# build output
+build/
+dist/
+*.egg
+
+# local ledger databases produced by the tool
+*.ledger.db
+ledger.db
+
+# editor / OS cruft
+.DS_Store
+.idea/
+.vscode/
+
+# assistant config (never ship)
+.claude/
+CLAUDE.md
+
+# build scratch
+.build_metadata*
+.builder_*
+.spawn.*
+.stage_*
+BUILD_SETUP_NEXT_STEPS.md
+PUBLISH_BLOCKED.md
+GIT_AUTHOR_DRIFT.md
+DRIFT_REPORT.md
