@@ -11,7 +11,7 @@
 <p align="center"><sub>用留一法重放消融，逐轮证明哪些记忆行真正改变了智能体的动作——把只写不读的黑盒存储变成一份可信、可裁剪的记忆影响力账本。</sub></p>
 
 <p align="center">
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
   <a href="https://github.com/SuperMarioYL/ledgermem/releases"><img src="https://img.shields.io/github/v/release/SuperMarioYL/ledgermem?sort=semver" alt="Release"></a>
   <a href="https://github.com/SuperMarioYL/ledgermem/actions/workflows/ci.yml"><img src="https://github.com/SuperMarioYL/ledgermem/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-3776AB.svg" alt="Python 3.12+">
