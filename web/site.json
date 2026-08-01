@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "name": "ledgermem",
+  "github": "https://github.com/SuperMarioYL/ledgermem",
+  "host": "ledgermem.lei6393.com",
+  "lang": { "primary": "zh", "toggle": true },
+  "accent": ["#10b981", "#059669", "#34d399"],
+  "hero": {
+    "eyebrow": {
+      "zh": "智能体记忆 · 检索归因 · 一轮证伪",
+      "en": "Agent memory · Retrieval attribution · One-turn falsifier"
+    },
+    "headline": {
+      "zh": "你存的记忆，\n到底有没有被用上？",
+      "en": "Did the memory you stored\nactually change the action?"
+    },
+    "sub": {
+      "zh": "用留一法重放，逐轮证明哪些记忆行真正改变了动作，剩下的就是可以放心裁掉的死重。",
+      "en": "Leave-one-out replay proves which stored rows actually moved the output — the rest is dead weight you can safely prune."
+    },
+    "command": "ledgermem replay ./turn.jsonl --seed 42 --temp 0",
+    "cta": { "zh": "查看 GitHub", "en": "View on GitHub" },
+    "ctaGithub": { "zh": "Star 项目", "en": "Star the repo" },
+    "scroll": { "zh": "看看怎么证", "en": "See how it proves it" }
+  },
+  "advantages": [
+    {
+      "title": {
+        "zh": "一眼看清：哪些记忆是死重",
+        "en": "See at a glance which memories are dead weight"
+      },
+      "body": {
+        "zh": "重放一轮，直接告诉你「12 条检索记忆里有 9 条对这轮毫无影响」——这就是你会截图发出去的那句话。",
+        "en": "One replay tells you '9 of your 12 retrieved memory rows never mattered on this turn' — the line you screenshot and share."
+      },
+      "chips": ["› 留一法逐行消融", "› 噪声地板置信带"]
+    },
+    {
+      "title": {
+        "zh": "按影响力排好的记忆账本",
+        "en": "A memory ledger sorted by impact"
+      },
+      "body": {
+        "zh": "每条记忆按影响力从高到低排列，死重暗淡标红，该裁的行一目了然——不用再翻相似度猜谁有用。",
+        "en": "Every row is ranked by influence, inert ones dimmed as prune candidates — no more guessing by similarity."
+      },
+      "chips": ["› 终端账本界面", "› 一条命令列出可裁行"]
+    },
+    {
+      "title": {
+        "zh": "接你已经在用的记忆层",
+        "en": "Plugs into the memory layer you already use"
+      },
+      "body": {
+        "zh": "重放打任意 OpenAI 兼容端点——你用哪款编码智能体、哪个模型后端都能接，它只做归因，不做检索。",
+        "en": "Replay hits any OpenAI-compatible endpoint — works with whichever coding agent and model backend you run. It attributes, it never retrieves."
+      },
+      "chips": ["› 固定种子 · 零温度", "› 不绑定任一模型"]
+    },
+    {
+      "title": {
+        "zh": "只报告，绝不擅自动你的库",
+        "en": "Reports only — never touches your store"
+      },
+      "body": {
+        "zh": "列出可以安全删除的行号，删不删由你决定。它从头到尾不回写你的记忆库。",
+        "en": "It lists the row ids you could safely drop — you decide whether to cut. It never writes back into your store."
+      },
+      "chips": ["› --dry-run", "› 你的库你做主"]
+    }
+  ],
+  "scene": { "kind": "mesh" },
+  "cta": {
+    "headline": {
+      "zh": "把黑盒记忆变成可信账本",
+      "en": "Turn a black-box memory store into a trusted ledger"
+    },
+    "sub": {
+      "zh": "开源 · Apache-2.0 · 一条命令在本地跑起来。",
+      "en": "Open source · Apache-2.0 · runs locally in one command."
+    },
+    "button": { "zh": "查看 GitHub", "en": "View on GitHub" }
+  },
+  "footer": {
+    "tag": {
+      "zh": "为智能体记忆做检索归因",
+      "en": "Retrieval attribution for agent memory"
+    }
+  }
+}
