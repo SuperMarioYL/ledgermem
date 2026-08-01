@@ -16,13 +16,17 @@ import pytest
 from ledgermem import ablation
 from ledgermem.adapters.jsonl import Trace, read_trace
 from ledgermem.metrics import (
+    DELTA_METRICS,
     NoiseFloor,
     classify_delta,
+    compute_delta,
     multi_sample_verdict,
     noise_floor,
+    tool_call_diff_distance,
+    token_logprob_distance,
 )
-from ledgermem.replay_client import ChatResult
-from ledgermem.store import LedgerStore
+from ledgermem.replay_client import ChatResult, ReplayConfig
+from ledgermem.store import DELTA_KINDS, LedgerStore
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_turn.jsonl"
 
@@ -205,3 +209,180 @@ def test_run_prune_dry_run_only(tmp_path: Path) -> None:
 
     with pytest.raises(click.ClickException):
         ablation.run_prune(ledger_path=ledger_path, dry_run=False)
+
+
+# ---------------------------------------------------------------------------
+# v0.2 — delta_kind vocabulary alignment (fix-delta-kind-vocabulary)
+# ---------------------------------------------------------------------------
+
+
+def test_delta_kind_vocabulary_is_consistent() -> None:
+    """Every store-accepted delta_kind is implemented in metrics."""
+    assert set(DELTA_KINDS) == set(DELTA_METRICS)
+    # token_set_jaccard is now persistable (was rejected by the store before).
+    assert "token_set_jaccard" in DELTA_KINDS
+    # token_logprob is a known kind — it raises a clear message, not "unknown".
+    assert "token_logprob" in DELTA_METRICS
+
+
+def test_tool_call_diff_metric() -> None:
+    # Same tool calls in a different order -> a real (non-zero) delta.
+    a = "tool_call:read_file\nthing around it"
+    b = "tool_call:write_file\nmore wording"
+    assert tool_call_diff_distance(a, b) == 1.0
+    # Identical tool-call sequences with different surrounding prose -> 0.
+    assert tool_call_diff_distance("prose tool_call:x more", "other tool_call:x words") == 0.0
+    # No tool calls in either -> 0 (does not read as degenerate).
+    assert tool_call_diff_distance("plain text", "other plain text") == 0.0
+
+
+def test_token_logprob_raises_clear_message() -> None:
+    with pytest.raises(ValueError) as exc:
+        token_logprob_distance("a", "b")
+    assert "logprobs" in str(exc.value)
+    assert "edit_distance" in str(exc.value)
+    # The message names the usable alternatives, not "unknown metric".
+    assert "unknown metric" not in str(exc.value)
+
+
+def test_ablate_turn_with_token_logprob_raises_clear_not_unknown() -> None:
+    trace = read_trace(FIXTURE)
+    with pytest.raises(ValueError) as exc:
+        ablation.ablate_turn(trace, StubClient(), baseline_samples=2, kind="token_logprob")
+    assert "logprobs" in str(exc.value)
+
+
+def test_run_replay_with_token_set_jaccard_kind_persists(tmp_path: Path) -> None:
+    ledger_path = str(tmp_path / "ledger.db")
+    ablation.run_replay(
+        trace=str(FIXTURE),
+        ledger_path=ledger_path,
+        baseline_samples=3,
+        kind="token_set_jaccard",
+        client_factory=lambda t, s, temp: StubClient(),
+    )
+    store = LedgerStore.open(ledger_path)
+    try:
+        turn = store.list_turns()[-1]
+        influence = store.get_influence(turn.id)
+        assert influence  # persisted
+        assert all(i.delta_kind == "token_set_jaccard" for i in influence)
+    finally:
+        store.close()
+
+
+# ---------------------------------------------------------------------------
+# v0.2 — replay config fidelity (fix-replay-config-fidelity)
+# ---------------------------------------------------------------------------
+
+
+def test_run_replay_persists_used_seed_not_trace_seed(tmp_path: Path) -> None:
+    """The ledger records the seed the replay actually used, not the trace's."""
+    trace = read_trace(FIXTURE)
+    # Trace fixture carries endpoint.seed = 42; capture a copy with seed=7 baked in.
+    poisoned = ablation.Trace(
+        prompt=trace.prompt,
+        rows=trace.rows,
+        endpoint={**trace.endpoint, "seed": 7, "temperature": 0.0},
+        turn_key=trace.turn_key,
+    )
+    poisoned_path = tmp_path / "poisoned.jsonl"
+    from ledgermem.adapters.jsonl import write_trace
+
+    write_trace(poisoned, poisoned_path)
+
+    ledger_path = str(tmp_path / "ledger.db")
+    ablation.run_replay(
+        trace=str(poisoned_path),
+        ledger_path=ledger_path,
+        seed=42,            # CLI seed (what the default factory + stub use)
+        temperature=0.0,
+        baseline_samples=3,
+        client_factory=lambda t, s, temp: StubClient(),  # stub has no .config
+    )
+    store = LedgerStore.open(ledger_path)
+    try:
+        turn = store.list_turns()[-1]
+        # Persisted seed is the one used (42), not the trace's stale 7.
+        assert turn.endpoint_config["seed"] == 42
+        assert turn.endpoint_config["temperature"] == 0.0
+    finally:
+        store.close()
+
+
+class _FakeConfigClient:
+    """A stub that exposes a real resolved config (covers the resolved path)."""
+
+    def __init__(self, cfg: ReplayConfig) -> None:
+        self.config = cfg
+
+    def complete(self, messages: list[dict[str, str]]) -> ChatResult:
+        return ChatResult(
+            text="ok",
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            model="stub",
+            finish_reason="stop",
+            raw={},
+        )
+
+
+def test_run_replay_prefers_resolved_config_seed(tmp_path: Path) -> None:
+    """When the client exposes a resolved config, its seed is persisted."""
+    ledger_path = str(tmp_path / "ledger.db")
+    cfg = ReplayConfig(base_url="https://x/v1", model="m", seed=99, temperature=0.0)
+    ablation.run_replay(
+        trace=str(FIXTURE),
+        ledger_path=ledger_path,
+        seed=42,  # CLI seed; the resolved config overrides it for persistence
+        temperature=0.0,
+        baseline_samples=3,
+        client_factory=lambda t, s, temp: _FakeConfigClient(cfg),
+    )
+    store = LedgerStore.open(ledger_path)
+    try:
+        turn = store.list_turns()[-1]
+        assert turn.endpoint_config["seed"] == 99  # resolved config wins
+        assert turn.endpoint_config["temperature"] == 0.0
+    finally:
+        store.close()
+
+
+# ---------------------------------------------------------------------------
+# v0.2 — CLI exposes --kind and --ablation-samples (feat-replay-cli-kind-and-samples)
+# ---------------------------------------------------------------------------
+
+
+def test_replay_cli_threads_kind_and_ablation_samples(monkeypatch, tmp_path: Path) -> None:
+    from click.testing import CliRunner
+
+    from ledgermem import cli
+
+    captured: dict = {}
+
+    def fake_run_replay(**kwargs: object) -> int:
+        captured.update(kwargs)
+        return 1
+
+    monkeypatch.setattr(ablation, "run_replay", fake_run_replay)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.cli,
+        [
+            "replay",
+            str(FIXTURE),
+            "--kind",
+            "token_set_jaccard",
+            "--ablation-samples",
+            "2",
+            "--baseline-samples",
+            "2",
+            "--ledger",
+            str(tmp_path / "x.db"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert captured["kind"] == "token_set_jaccard"
+    assert captured["ablation_samples"] == 2
+    assert captured["baseline_samples"] == 2

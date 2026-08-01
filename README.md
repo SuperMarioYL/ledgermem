@@ -172,7 +172,7 @@ ledgermem prune --ledger run.db --turn 1 --dry-run
 
 <h2 id="许可证"><img src="https://api.iconify.design/tabler:license.svg?color=%230071E3&width=24" height="22" align="absmiddle" alt=""> 许可证</h2>
 
-采用 MIT 许可证，见 [LICENSE](./LICENSE)。欢迎通过 [Issues](https://github.com/SuperMarioYL/ledgermem/issues) 反馈问题或提交 PR。
+采用 Apache-2.0 许可证，见 [LICENSE](./LICENSE)。欢迎通过 [Issues](https://github.com/SuperMarioYL/ledgermem/issues) 反馈问题或提交 PR。
 
 ## Share this
 
@@ -180,4 +180,4 @@ ledgermem prune --ledger run.db --turn 1 --dry-run
 LedgerMem — the retrieval-attribution ledger for Coding Agent memory. Leave-one-out replay proves which stored rows actually changed the output; the rest are dead weight you can prune. https://github.com/SuperMarioYL/ledgermem
 ```
 
-<p align="center"><sub><a href="./LICENSE">MIT</a> © 2026 SuperMarioYL</sub></p>
+<p align="center"><sub><a href="./LICENSE">Apache-2.0</a> © 2026 SuperMarioYL</sub></p>

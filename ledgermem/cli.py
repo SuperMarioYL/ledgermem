@@ -88,12 +88,25 @@ def capture(trace: str, ledger_path: str, source: str | None) -> None:
               help="Sampling temperature (0 = greedy) for deterministic replay.")
 @click.option("--baseline-samples", type=int, default=3, show_default=True,
               help="How many baseline replays to run to estimate the noise floor.")
+@click.option(
+    "--kind",
+    type=click.Choice(["edit_distance", "token_set_jaccard", "tool_call_diff", "token_logprob"]),
+    default="edit_distance",
+    show_default=True,
+    help="Output-delta metric for each ablated row. token_logprob needs logprobs in the replay response.",
+)
+@click.option(
+    "--ablation-samples", type=int, default=1, show_default=True,
+    help="Re-runs per ablated row for multi-sample thresholding (the m1 kill-criterion robustness).",
+)
 def replay(
     trace: str,
     ledger_path: str,
     seed: int,
     temperature: float,
     baseline_samples: int,
+    kind: str,
+    ablation_samples: int,
 ) -> None:
     """Run baseline + leave-one-out ablation and print the shock number."""
     module = _load("ablation", "replay")
@@ -103,6 +116,8 @@ def replay(
         seed=seed,
         temperature=temperature,
         baseline_samples=baseline_samples,
+        kind=kind,
+        ablation_samples=ablation_samples,
     )
 
 

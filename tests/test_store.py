@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ledgermem.store import LedgerStore
+from ledgermem.store import DELTA_KINDS, LedgerStore
 
 
 @pytest.fixture()
@@ -182,3 +182,27 @@ def test_cascade_delete(store: LedgerStore) -> None:
     store._conn.commit()
     assert store.get_memory_rows(turn_id) == []
     assert store.get_influence(turn_id) == []
+
+
+def test_influence_accepts_every_advertised_delta_kind(store: LedgerStore) -> None:
+    """The store must accept every kind metrics can select (vocabulary aligned)."""
+    turn_id = store.insert_turn(prompt="p")
+    row_ids = store.insert_memory_rows(
+        turn_id,
+        [
+            {"source": "claude-mem", "role": "observation", "content": c}
+            for c in ("a", "b", "c", "d")
+        ],
+    )
+    assert len(row_ids) == 4
+    for kind, rid in zip(DELTA_KINDS, row_ids):
+        store.insert_influence(
+            turn_id=turn_id,
+            memory_row_id=rid,
+            delta_kind=kind,
+            delta_score=0.1,
+            confidence=0.0,
+            verdict="unchanged",
+            ablated_output="",
+        )
+    assert {i.delta_kind for i in store.get_influence(turn_id)} == set(DELTA_KINDS)

@@ -162,10 +162,6 @@ def run_replay(
     parsed = read_trace(trace)
     factory = client_factory or _default_client_factory
 
-    endpoint = dict(parsed.endpoint or {})
-    endpoint.setdefault("seed", seed)
-    endpoint.setdefault("temperature", temperature)
-
     client = factory(parsed, seed, temperature)
     close = getattr(client, "close", None)
     try:
@@ -179,6 +175,25 @@ def run_replay(
     finally:
         if callable(close):
             close()
+
+    # Persist the seed/temperature the replay ACTUALLY used. The default
+    # factory builds ReplayConfig from the CLI seed/temperature (it ignores any
+    # seed baked into the trace endpoint), so the ledger must record those
+    # values, not the trace's stale one — otherwise a replayer reproducing from
+    # the ledger would use the wrong seed. When the client exposes a resolved
+    # config, prefer it (it reflects what the client used); fall back to the CLI
+    # seed/temperature for stub clients without a ``config`` attribute.
+    resolved_cfg = getattr(client, "config", None)
+    endpoint = dict(parsed.endpoint or {})
+    if resolved_cfg is not None and hasattr(resolved_cfg, "to_endpoint_dict"):
+        resolved = resolved_cfg.to_endpoint_dict()
+        endpoint["seed"] = resolved["seed"]
+        endpoint["temperature"] = resolved["temperature"]
+        endpoint.setdefault("base_url", resolved.get("base_url"))
+        endpoint.setdefault("model", resolved.get("model"))
+    else:
+        endpoint["seed"] = seed
+        endpoint["temperature"] = temperature
 
     # -- persist ------------------------------------------------------------
     store = LedgerStore.open(ledger_path)

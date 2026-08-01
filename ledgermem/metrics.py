@@ -33,6 +33,7 @@ inert row to causal.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from statistics import mean, pstdev
 from typing import Sequence
@@ -88,10 +89,83 @@ def token_set_jaccard_distance(a: str, b: str) -> float:
     return 1.0 - len(sa & sb) / len(union)
 
 
+#: Marker the replay client renders into ``ChatResult.text`` for each emitted
+#: tool call (``tool_call:<name>``), so a tool-call delta can be computed from
+#: the (string) outputs the ablation engine already compares. See
+#: :func:`tool_call_diff_distance` and :meth:`ReplayClient._parse`.
+TOOL_CALL_MARKER = "tool_call"
+
+
+def _tool_call_names(text: str) -> list[str]:
+    """Extract the ordered tool-call names a model emitted (``tool_call:<name>``)."""
+    return re.findall(rf"{TOOL_CALL_MARKER}:(\w+)", text)
+
+
+def _seq_edit_distance(x: Sequence[str], y: Sequence[str]) -> int:
+    """Levenshtein over two equal-token-editable sequences (lists of strings)."""
+    if x == y:
+        return 0
+    if not x:
+        return len(y)
+    if not y:
+        return len(x)
+    previous = list(range(len(y) + 1))
+    for i, cx in enumerate(x, start=1):
+        current = [i]
+        for j, cy in enumerate(y, start=1):
+            insert = previous[j] + 1
+            delete = current[j - 1] + 1
+            substitute = previous[j - 1] + (cx != cy)
+            current.append(min(insert, delete, substitute))
+        previous = current
+    return previous[-1]
+
+
+def token_logprob_distance(a: str, b: str) -> float:
+    """Placeholder for the ``token_logprob`` delta kind.
+
+    A real token-logprob delta needs the per-token logprobs from the replay
+    response (request ``logprobs=True`` on :class:`ledgermem.replay_client.ReplayClient`),
+    which the v0.1 string-delta path does not carry. Rather than silently
+    returning ``0.0`` (which would mislabel every row inert) or crashing as an
+    "unknown metric", raise a clear, store-consistent message so a caller knows
+    exactly what to do.
+    """
+    raise ValueError(
+        "token_logprob delta requires logprobs in the replay response; "
+        "request logprobs=True on the replay client or use "
+        "edit_distance/token_set_jaccard/tool_call_diff"
+    )
+
+
+def tool_call_diff_distance(a: str, b: str) -> float:
+    """Normalized edit distance over the *tool-call name sequences*.
+
+    When the replay response carries tool calls, :meth:`ReplayClient._parse`
+    renders each as ``tool_call:<name>`` into ``ChatResult.text`` (so the
+    string-delta path still runs). This metric compares the ordered
+    tool-call *names* — two turns that call the same tools in a different
+    order, or drop a tool call, register as a real delta while remaining
+    robust to the wording around them.
+    """
+    na, nb = _tool_call_names(a), _tool_call_names(b)
+    if not na and not nb:
+        return 0.0
+    longest = max(len(na), len(nb))
+    if not longest:
+        return 0.0
+    return _seq_edit_distance(na, nb) / longest
+
+
 #: Registry so callers can select a metric by ``delta_kind``-adjacent name.
+#: Every kind in :data:`ledgermem.store.DELTA_KINDS` is present here, so a
+#: ``delta_kind`` the store accepts can actually be computed (``token_logprob``
+#: raises a clear "needs logprobs" message rather than crashing as unknown).
 DELTA_METRICS = {
     "edit_distance": normalized_edit_distance,
     "token_set_jaccard": token_set_jaccard_distance,
+    "tool_call_diff": tool_call_diff_distance,
+    "token_logprob": token_logprob_distance,
 }
 
 

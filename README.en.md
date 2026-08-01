@@ -11,7 +11,7 @@
 <p align="center"><sub>Leave-one-out replay ablation that proves, turn by turn, which memory rows actually changed your agent's action — turning a write-only black-box store into a trustworthy, prunable memory-influence ledger.</sub></p>
 
 <p align="center">
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
   <a href="https://github.com/SuperMarioYL/ledgermem/releases"><img src="https://img.shields.io/github/v/release/SuperMarioYL/ledgermem?sort=semver" alt="Release"></a>
   <a href="https://github.com/SuperMarioYL/ledgermem/actions/workflows/ci.yml"><img src="https://github.com/SuperMarioYL/ledgermem/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-3776AB.svg" alt="Python 3.12+">
@@ -174,7 +174,7 @@ Honest positioning — [claude-mem](https://github.com/thedotmack/claude-mem) (8
 
 <h2 id="license"><img src="https://api.iconify.design/tabler:license.svg?color=%230071E3&width=24" height="22" align="absmiddle" alt=""> License</h2>
 
-MIT — see [LICENSE](./LICENSE). Found a bug or want a feature? File an [issue](https://github.com/SuperMarioYL/ledgermem/issues) or open a PR.
+Apache-2.0 — see [LICENSE](./LICENSE). Found a bug or want a feature? File an [issue](https://github.com/SuperMarioYL/ledgermem/issues) or open a PR.
 
 ## Share this
 
@@ -182,4 +182,4 @@ MIT — see [LICENSE](./LICENSE). Found a bug or want a feature? File an [issue]
 LedgerMem — the retrieval-attribution ledger for Coding Agent memory. Leave-one-out replay proves which stored rows actually changed the output; the rest are dead weight you can prune. https://github.com/SuperMarioYL/ledgermem
 ```
 
-<p align="center"><sub><a href="./LICENSE">MIT</a> © 2026 SuperMarioYL</sub></p>
+<p align="center"><sub><a href="./LICENSE">Apache-2.0</a> © 2026 SuperMarioYL</sub></p>

@@ -102,7 +102,14 @@ class ReplayConfig:
 
 @dataclass(slots=True)
 class ChatResult:
-    """The assistant reply plus token usage for one completion."""
+    """The assistant reply plus token usage for one completion.
+
+    ``tool_calls`` carries the parsed ``message.tool_calls`` array so a future
+    ``token_logprob``/structured-delta path can use it; when ``content`` is
+    absent the names are rendered into ``text`` as ``tool_call:<name>`` so the
+    string-delta metrics (incl. ``tool_call_diff``) still run instead of
+    reading the turn as a degenerate blank.
+    """
 
     text: str
     prompt_tokens: int
@@ -111,6 +118,7 @@ class ChatResult:
     model: str
     finish_reason: str | None
     raw: dict[str, Any]
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
 class ReplayClient:
@@ -214,10 +222,21 @@ class ReplayClient:
         choice = choices[0]
         message = choice.get("message") or {}
         text = message.get("content")
+        tool_calls = list(message.get("tool_calls") or [])
         if text is None:
-            # Some endpoints stream reasoning-only or tool-call-only replies;
-            # fall back to an empty string so the delta metric still runs.
-            text = ""
+            # Some endpoints stream reasoning-only or tool-call-only replies.
+            # When there are tool calls, render each as `tool_call:<name>` so
+            # the delta metrics (incl. tool_call_diff) still run; otherwise fall
+            # back to an empty string so the metric still runs.
+            from ledgermem.metrics import TOOL_CALL_MARKER
+
+            rendered = []
+            for tc in tool_calls:
+                fn = tc.get("function") if isinstance(tc, dict) else None
+                name = (fn or {}).get("name") or ""
+                if name:
+                    rendered.append(f"{TOOL_CALL_MARKER}:{name}")
+            text = "\n".join(rendered)
         usage = data.get("usage") or {}
         return ChatResult(
             text=text,
@@ -227,4 +246,5 @@ class ReplayClient:
             model=data.get("model", ""),
             finish_reason=choice.get("finish_reason"),
             raw=data,
+            tool_calls=tool_calls,
         )
