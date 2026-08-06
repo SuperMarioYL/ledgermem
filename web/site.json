@@ -5,6 +5,8 @@
   "host": "ledgermem.lei6393.com",
   "lang": { "primary": "zh", "toggle": true },
   "accent": ["#10b981", "#059669", "#34d399"],
+  "content_version": "v0.3.0",
+  "generated_at": "2026-08-06T19:13:22Z",
   "hero": {
     "eyebrow": {
       "zh": "智能体记忆 · 检索归因 · 一轮证伪",
@@ -30,10 +32,10 @@
         "en": "See at a glance which memories are dead weight"
       },
       "body": {
-        "zh": "重放一轮，直接告诉你「12 条检索记忆里有 9 条对这轮毫无影响」——这就是你会截图发出去的那句话。",
-        "en": "One replay tells you '9 of your 12 retrieved memory rows never mattered on this turn' — the line you screenshot and share."
+        "zh": "重放一轮，直接告诉你「12 条检索记忆里有 9 条对这轮毫无影响」——这就是你会截图发出去的那句话。切到概率镜头，连那些没翻转答案、却悄悄动了逐 token 置信度的软影响行也一并抓出。",
+        "en": "One replay tells you '9 of your 12 retrieved memory rows never mattered on this turn' — the line you screenshot and share. Switch to the logprob lens and it also catches the soft-influence rows — the ones that nudged per-token confidence without ever flipping the answer."
       },
-      "chips": ["› 留一法逐行消融", "› 噪声地板置信带"]
+      "chips": ["› 留一法逐行消融", "› 噪声地板置信带", "› 行为 / 概率双镜头（--kind）"]
     },
     {
       "title": {
