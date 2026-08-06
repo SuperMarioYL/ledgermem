@@ -41,10 +41,40 @@ def _load(module: str, cmd: str):
 
     Returns the imported module, or raises a Click abort with a friendly hint if
     the module has not been implemented in this build yet.
+
+    The milestone modules (``capture`` / ``ablation`` / ``tui``) all ship in
+    this build, so an ``ImportError`` here is almost always a *missing
+    third-party sub-dependency* (e.g. ``httpx`` in a partial/broken install),
+    not an unreleased milestone — ``import ledgermem.ablation`` fails inside
+    ``import httpx``. We must not mask that behind the stale "ships in a later
+    milestone" message: inspect the ``ModuleNotFoundError``'s ``name`` (the
+    module the import machinery actually failed to find) and, when it is NOT
+    ``ledgermem.<module>``, surface the real missing dependency by name. Only
+    fall back to the milestone message when ``ledgermem.<module>`` itself is
+    the absent name.
     """
+    full = f"ledgermem.{module}"
     try:
-        return __import__(f"ledgermem.{module}", fromlist=["_"])
+        return __import__(full, fromlist=["_"])
+    except ModuleNotFoundError as exc:
+        missing = exc.name
+        # A third-party sub-dependency (e.g. httpx) is the culprit when the
+        # missing name is neither the milestone module itself nor a ledgermem
+        # submodule. Name it so the user installs the real package, and never
+        # claim the milestone module is unreleased when it is present.
+        if missing and missing != full and not missing.startswith("ledgermem."):
+            raise click.ClickException(
+                f"`ledgermem {cmd}` needs the `{missing}` package, which is not "
+                f"installed in this environment; install it with "
+                f"`pip install ledgermem`."
+            )
+        # The milestone module itself is absent (or the culprit is a ledgermem
+        # submodule) -> not built in this build yet.
+        raise click.ClickException(_PENDING_MSG.format(cmd=cmd, module=module))
     except ImportError:
+        # A non-"not-found" import error inside the module is a real fault,
+        # but we cannot identify the package from a bare ImportError; fall back
+        # to the milestone message rather than masking with a bare traceback.
         raise click.ClickException(_PENDING_MSG.format(cmd=cmd, module=module))
 
 

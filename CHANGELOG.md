@@ -9,7 +9,45 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Planned
 - Native claude-mem / mem0 adapters (no hand-transform step).
 - Hosted team tier: shared-store dead-row cost dashboard + a CI "proof-of-use" gate.
-- `token_logprob` delta computed from response logprobs (needs `logprobs=True` on the replay client).
+
+## [0.3.0] - 2026-08-07
+
+Two correctness fixes plus one feature: stop the uncaught `turn_key` UNIQUE
+crash on capture→replay (or replay×2); stop `_load` from masking a real
+missing sub-dependency as "ships in a later milestone"; make the advertised
+`token_logprob` delta_kind real via `logprobs=True` on the replay client.
+
+### Fixed
+- **turn_key UNIQUE crash on capture→replay (`fix-replay-turn-key-unique-crash`).**
+  `store.py` declared `turn.turn_key TEXT UNIQUE` but `insert_turn` did a plain
+  `INSERT` with no `ON CONFLICT`, so the documented `capture`→`replay` flow
+  (and re-running `replay` to iterate) against the SAME keyed ledger raised
+  `sqlite3.IntegrityError: UNIQUE constraint failed: turn.turn_key` and aborted
+  with a raw traceback. `insert_turn` now uses `INSERT OR REPLACE` so re-running
+  replay on a keyed trace is idempotent (the old turn cascade-drops its rows +
+  influence, then a fresh turn is inserted); the UNIQUE constraint is kept.
+- **`_load` ImportError mislabel (`fix-cli-load-importerror-mislabel`).**
+  `_load` caught a bare `ImportError` and always emitted "the {module} module
+  ships in a later milestone", masking a real missing sub-dependency (e.g.
+  `httpx` in a partial install): `import ledgermem.ablation` failed inside
+  `import httpx`, and `ledgermem replay` falsely reported the ablation module as
+  unreleased. `_load` now inspects the `ModuleNotFoundError`'s `name` and, when
+  the failure originates in a third-party sub-import, surfaces that dependency by
+  name (e.g. "`ledgermem replay` needs the `httpx` package…"); only when
+  `ledgermem.<module>` itself is absent does it fall back to the milestone
+  message.
+
+### Added
+- **`token_logprob` is a real delta_kind (`complete-token-logprob-delta-kind`).**
+  `metrics.token_logprob_distance` was a placeholder that raised "requires
+  logprobs in the replay response". The replay client now carries parsed
+  `choices[0].logprobs.content` on `ChatResult.logprobs`, and `ablate_turn`
+  requests `logprobs=True` (+ `top_logprobs`) on every completion when
+  `--kind token_logprob` is selected — so the per-token logprob delta is
+  computed (mean per-token logprob drop, squashed to `0..1`), not raised. It is
+  opt-in behind the existing `--kind` flag, so the default behavior is
+  unchanged; the persisted `ablated_output` stays the assistant text. Calling
+  `token_logprob_distance` with plain strings still raises the clear message.
 
 ## [0.2.0] - 2026-08-02
 
@@ -61,6 +99,7 @@ First public release — the retrieval-attribution primitive, end to end.
 - Offline demo: `docs/demo.tape` (vhs) driven by a stdlib mock endpoint
   (`docs/mock_endpoint.py`); CI (`ci` / `release` / `demo` workflows).
 
-[Unreleased]: https://github.com/SuperMarioYL/ledgermem/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/SuperMarioYL/ledgermem/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.2.0
 [0.1.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.1.0

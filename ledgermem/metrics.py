@@ -121,21 +121,69 @@ def _seq_edit_distance(x: Sequence[str], y: Sequence[str]) -> int:
     return previous[-1]
 
 
-def token_logprob_distance(a: str, b: str) -> float:
-    """Placeholder for the ``token_logprob`` delta kind.
+def _extract_logprob_floats(carrier: object) -> list[float]:
+    """Pull the per-token logprob floats from a logprob carrier.
 
-    A real token-logprob delta needs the per-token logprobs from the replay
-    response (request ``logprobs=True`` on :class:`ledgermem.replay_client.ReplayClient`),
-    which the v0.1 string-delta path does not carry. Rather than silently
-    returning ``0.0`` (which would mislabel every row inert) or crashing as an
-    "unknown metric", raise a clear, store-consistent message so a caller knows
-    exactly what to do.
+    A carrier is the parsed ``choices[0].logprobs.content`` list surfaced on
+    :attr:`ledgermem.replay_client.ChatResult.logprobs`: a list of dicts each
+    carrying a numeric ``logprob`` (and ``token``). A list of bare floats is
+    also accepted for direct unit-testing. Returns ``[]`` for anything else
+    (incl. plain strings — a token-logprob delta cannot be read off text).
     """
-    raise ValueError(
-        "token_logprob delta requires logprobs in the replay response; "
-        "request logprobs=True on the replay client or use "
-        "edit_distance/token_set_jaccard/tool_call_diff"
-    )
+    if not isinstance(carrier, (list, tuple)) or not carrier:
+        return []
+    out: list[float] = []
+    for entry in carrier:
+        if isinstance(entry, dict):
+            value = entry.get("logprob")
+            if value is not None:
+                out.append(float(value))
+        elif isinstance(entry, (int, float)):
+            out.append(float(entry))
+    return out
+
+
+def token_logprob_distance(a: object, b: object) -> float:
+    """The ``token_logprob`` delta between a baseline and an ablated completion.
+
+    Real when called with **logprob carriers** — the parsed
+    ``choices[0].logprobs.content`` lists that
+    :meth:`ledgermem.replay_client.ReplayClient._parse` surfaces on
+    :attr:`ChatResult.logprobs` when the caller requested ``logprobs=True``
+    (which :func:`ledgermem.ablation.ablate_turn` does when
+    ``kind == "token_logprob"``). A positive delta means the ablated
+    completion was *less* confident on its own tokens, so the held-out row
+    plausibly mattered: the delta is the mean per-token logprob drop,
+    squashed to ``0..1`` via ``1 - exp(-drop)`` so it slots into the same
+    confidence-band thresholding (:func:`classify_delta` / :func:`noise_floor`)
+    as the string deltas. An ablated run that became *more* confident (drop
+    <= 0) reads as ``0.0`` (inert); one side producing logprobs and the other
+    not reads as ``1.0`` (maximally different).
+
+    Called with plain *strings* (no logprob carrier) it raises a clear
+    message: a token-logprob delta cannot be computed from text alone. The
+    real path never hits this — the ablation engine passes carriers — but a
+    direct caller passing strings gets the actionable hint instead of a
+    silent ``0.0`` that would mislabel every row inert.
+    """
+    if isinstance(a, str) or isinstance(b, str):
+        raise ValueError(
+            "token_logprob delta requires logprobs in the replay response; "
+            "request logprobs=True on the replay client or use "
+            "edit_distance/token_set_jaccard/tool_call_diff"
+        )
+    la = _extract_logprob_floats(a)
+    lb = _extract_logprob_floats(b)
+    if not la and not lb:
+        return 0.0
+    if not la or not lb:
+        # One completion produced logprobs and the other did not -> maximally
+        # different (e.g. a tool-call-only reply with no content logprobs).
+        return 1.0
+    drop = mean(la) - mean(lb)  # >0 when the ablated run is less confident
+    if drop <= 0:
+        return 0.0
+    return 1.0 - math.exp(-drop)
 
 
 def tool_call_diff_distance(a: str, b: str) -> float:
@@ -255,9 +303,20 @@ class DeltaResult:
     kind: str
 
 
-def _is_degenerate(ablated_output: str) -> bool:
-    """A blank/whitespace-only ablated output is unresolved, not proven inert."""
-    return not ablated_output.strip()
+def _is_degenerate(ablated_output: object) -> bool:
+    """A blank/whitespace-only (or empty carrier) ablated output is unresolved.
+
+    String deltas (``edit_distance`` / ``token_set_jaccard`` /
+    ``tool_call_diff``) pass the assistant ``text``: a whitespace-only reply
+    is degenerate. The ``token_logprob`` delta passes the parsed logprob
+    *carrier* (a list of per-token dicts): an empty list (no content
+    logprobs) is degenerate. Never raises on a non-string carrier.
+    """
+    if isinstance(ablated_output, str):
+        return not ablated_output.strip()
+    # A logprob carrier (list) is degenerate when empty; other falsy carriers
+    # (None) are degenerate too.
+    return not ablated_output
 
 
 def classify_delta(
@@ -275,11 +334,14 @@ def classify_delta(
     Confidence is a ``0..1`` band: how far the delta sits above the floor,
     scaled by the floor's spread (so a large movement over a *tight* baseline is
     more confident than the same movement over a jittery one).
+
+    For the ``token_logprob`` kind the "outputs" are the parsed logprob
+    carriers (lists), not strings; see :func:`token_logprob_distance`.
     """
     floor_value = floor.value if isinstance(floor, NoiseFloor) else float(floor)
     spread = floor.spread if isinstance(floor, NoiseFloor) else 0.0
 
-    if _is_degenerate(ablated_output) and baseline_output.strip():
+    if _is_degenerate(ablated_output) and not _is_degenerate(baseline_output):
         return DeltaResult(
             delta_score=1.0,
             verdict=VERDICT_DEGENERATE,

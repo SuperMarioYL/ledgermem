@@ -109,6 +109,13 @@ class ChatResult:
     absent the names are rendered into ``text`` as ``tool_call:<name>`` so the
     string-delta metrics (incl. ``tool_call_diff``) still run instead of
     reading the turn as a degenerate blank.
+
+    ``logprobs`` carries the parsed ``choices[0].logprobs.content`` list (one
+    entry per generated token, each with ``token`` / ``logprob`` / optional
+    ``top_logprobs``). It is populated only when the caller requested
+    ``logprobs=True`` (see :meth:`ReplayClient.complete`); the
+    ``token_logprob`` delta kind reads it off :class:`ChatResult` rather than
+    off ``text``, so a real per-token confidence delta can be computed.
     """
 
     text: str
@@ -119,6 +126,7 @@ class ChatResult:
     finish_reason: str | None
     raw: dict[str, Any]
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    logprobs: list[dict[str, Any]] = field(default_factory=list)
 
 
 class ReplayClient:
@@ -173,7 +181,9 @@ class ReplayClient:
             "temperature": self.config.temperature,
             "seed": self.config.seed,
         }
-        # Callers may pin max_tokens / top_p etc. for even tighter determinism.
+        # Callers may pin max_tokens / top_p etc. for even tighter determinism,
+        # or request logprobs=True (+ top_logprobs) so the token_logprob delta
+        # kind can read per-token logprobs off the response.
         payload.update({k: v for k, v in overrides.items() if v is not None})
         return payload
 
@@ -183,8 +193,10 @@ class ReplayClient:
         """POST one chat completion and return the assistant text + usage.
 
         *messages* is the standard OpenAI ``[{role, content}, ...]`` list.
-        Extra keyword arguments (e.g. ``max_tokens``, ``top_p``) are merged into
-        the request body, so a caller can further constrain decoding.
+        Extra keyword arguments (e.g. ``max_tokens``, ``top_p``,
+        ``logprobs=True``, ``top_logprobs=N``) are merged into the request
+        body, so a caller can further constrain decoding or request logprobs
+        for the ``token_logprob`` delta kind.
 
         Raises :class:`ReplayError` on transport failure, non-2xx status, or a
         response body that is missing ``choices``.
@@ -237,6 +249,11 @@ class ReplayClient:
                 if name:
                     rendered.append(f"{TOOL_CALL_MARKER}:{name}")
             text = "\n".join(rendered)
+        # Surface per-token logprobs when the caller asked for them
+        # (logprobs=True [+ top_logprobs]); the token_logprob delta kind reads
+        # these off ChatResult instead of off `text`. Absent -> empty list.
+        logprobs_obj = choice.get("logprobs") or {}
+        logprob_content = list(logprobs_obj.get("content") or [])
         usage = data.get("usage") or {}
         return ChatResult(
             text=text,
@@ -247,4 +264,5 @@ class ReplayClient:
             finish_reason=choice.get("finish_reason"),
             raw=data,
             tool_calls=tool_calls,
+            logprobs=logprob_content,
         )

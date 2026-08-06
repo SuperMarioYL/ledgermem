@@ -206,3 +206,58 @@ def test_influence_accepts_every_advertised_delta_kind(store: LedgerStore) -> No
             ablated_output="",
         )
     assert {i.delta_kind for i in store.get_influence(turn_id)} == set(DELTA_KINDS)
+
+
+# ---------------------------------------------------------------------------
+# v0.3.0 — fix-replay-turn-key-unique-crash
+# ---------------------------------------------------------------------------
+
+
+def test_insert_turn_replaces_on_turn_key_collision(store: LedgerStore) -> None:
+    """Re-inserting the same keyed turn replaces (cascade) instead of crashing.
+
+    Regression for the turn_key UNIQUE crash: ``turn.turn_key TEXT UNIQUE``
+    but ``insert_turn`` used a plain INSERT with no ON CONFLICT, so
+    capture->replay (or replay x2) on a keyed trace raised
+    ``sqlite3.IntegrityError: UNIQUE constraint failed: turn.turn_key``.
+    ``INSERT OR REPLACE`` turns the collision into a replace (cascade-dropping
+    the old turn's rows + influence) so re-running replay on a keyed trace is
+    idempotent, not a crash. The UNIQUE constraint is kept.
+    """
+    turn_id_a = store.insert_turn(prompt="add a rate limiter", turn_key="turn-1")
+    store.insert_memory_rows(
+        turn_id_a,
+        [{"source": "claude-mem", "role": "observation", "content": "row A"}],
+    )
+
+    # Re-inserting the SAME keyed turn must NOT raise IntegrityError.
+    turn_id_b = store.insert_turn(prompt="add a rate limiter (replay)", turn_key="turn-1")
+    store.insert_memory_rows(
+        turn_id_b,
+        [{"source": "claude-mem", "role": "observation", "content": "row B"}],
+    )
+
+    # The old turn's memory rows cascade-dropped with the replaced turn.
+    assert store.get_memory_rows(turn_id_a) == []
+    # The new turn has exactly its own rows (old ones not stacked on top).
+    rows_b = store.get_memory_rows(turn_id_b)
+    assert len(rows_b) == 1
+    assert rows_b[0].content == "row B"
+    # Exactly one turn row exists for the key (the UNIQUE constraint still holds).
+    keyed = [t for t in store.list_turns() if t.turn_key == "turn-1"]
+    assert len(keyed) == 1
+    assert keyed[0].id == turn_id_b
+    assert keyed[0].prompt == "add a rate limiter (replay)"
+
+
+def test_insert_turn_distinct_when_turn_key_is_null(store: LedgerStore) -> None:
+    """Un-keyed turns (turn_key=NULL) never collide: NULLs are distinct in SQL.
+
+    Guards the INSERT OR REPLACE behavior so un-keyed turns still insert as
+    distinct rows (the iterate loop and capture both insert un-keyed turns).
+    """
+    a = store.insert_turn(prompt="first un-keyed turn")
+    b = store.insert_turn(prompt="second un-keyed turn")
+    assert a != b
+    turns = store.list_turns()
+    assert len(turns) == 2

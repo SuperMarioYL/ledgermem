@@ -20,7 +20,7 @@ testable offline with a deterministic stub — no network required.
 
 from __future__ import annotations
 
-from typing import Callable, Protocol, Sequence
+from typing import Any, Callable, Protocol, Sequence
 
 import click
 
@@ -40,11 +40,20 @@ from ledgermem.store import LedgerStore, MemoryRowRecord
 
 DEFAULT_DELTA_KIND = "edit_distance"
 
+#: The ``token_logprob`` delta needs per-token logprobs in the replay response,
+#: so the ablation engine asks the replay client for them (opt-in via
+#: ``--kind token_logprob``). ``top_logprobs`` is set so OpenAI-compatible
+#: endpoints that only populate ``choices[0].logprobs.content`` when a
+#: top-N is requested still surface the chosen token's logprob.
+_LOGPROB_OVERRIDES = {"logprobs": True, "top_logprobs": 1}
+
 
 class _CompleterProto(Protocol):
     """The single method :func:`ablate_turn` needs from a replay client."""
 
-    def complete(self, messages: list[dict[str, str]]) -> ChatResult: ...
+    def complete(
+        self, messages: list[dict[str, str]], **overrides: Any
+    ) -> ChatResult: ...
 
 
 # ---------------------------------------------------------------------------
@@ -52,8 +61,31 @@ class _CompleterProto(Protocol):
 # ---------------------------------------------------------------------------
 
 
-def _text(client: _CompleterProto, messages: list[dict[str, str]]) -> str:
-    return client.complete(messages).text
+def _complete(
+    client: _CompleterProto, messages: list[dict[str, str]], kind: str
+) -> ChatResult:
+    """Run one replay completion, requesting logprobs when kind needs them.
+
+    ``token_logprob`` is the only kind that reads logprobs off the response;
+    every other kind (and the default) calls ``complete`` with no overrides,
+    so the default behavior is unchanged (opt-in via ``--kind token_logprob``).
+    """
+    if kind == "token_logprob":
+        return client.complete(messages, **_LOGPROB_OVERRIDES)
+    return client.complete(messages)
+
+
+def _carrier(chat: ChatResult, kind: str) -> Any:
+    """The delta carrier a metric reads for *kind*: logprobs or text.
+
+    ``token_logprob`` compares the parsed per-token logprob sequences
+    (``ChatResult.logprobs``); every other kind compares the assistant
+    ``text``. The persisted ``ablated_output`` (stored on the influence row)
+    is always the ``text`` — see :func:`ablate_turn`.
+    """
+    if kind == "token_logprob":
+        return chat.logprobs
+    return chat.text
 
 
 def ablate_turn(
@@ -69,7 +101,10 @@ def ablate_turn(
     Returns ``(baseline_output, floor, results)`` where ``results`` is one tuple
     per row: ``(row_index, DeltaResult, last_ablated_output)``. ``row_index`` is
     the 0-based position in ``trace.rows`` (so the caller can map it back to the
-    persisted memory-row id).
+    persisted memory-row id). ``last_ablated_output`` is always the ablated
+    assistant ``text`` (what gets persisted on the influence row) — even for the
+    ``token_logprob`` kind, whose delta is computed from the parsed logprobs,
+    not the text.
 
     * ``baseline_samples`` (>=2 recommended) sets how many baseline replays feed
       the noise floor. The first baseline output is the one deltas compare to.
@@ -82,20 +117,25 @@ def ablate_turn(
         raise ValueError("ablation_samples must be >= 1")
 
     base_messages = trace.messages()
-    baseline_outputs = [_text(client, base_messages) for _ in range(baseline_samples)]
-    baseline_output = baseline_outputs[0]
-    floor = noise_floor(baseline_outputs, kind=kind)
+    base_chats = [_complete(client, base_messages, kind) for _ in range(baseline_samples)]
+    baseline_output = base_chats[0].text
+    baseline_carrier = _carrier(base_chats[0], kind)
+    baseline_carriers = [_carrier(c, kind) for c in base_chats]
+    floor = noise_floor(baseline_carriers, kind=kind)
 
     results: list[tuple[int, DeltaResult, str]] = []
     for idx in range(len(trace.rows)):
         ablated_rows = [r for j, r in enumerate(trace.rows) if j != idx]
         messages = trace.messages(rows=ablated_rows)
-        samples = [_text(client, messages) for _ in range(ablation_samples)]
+        sample_chats = [_complete(client, messages, kind) for _ in range(ablation_samples)]
+        sample_carriers = [_carrier(c, kind) for c in sample_chats]
         if ablation_samples == 1:
-            result = classify_delta(baseline_output, samples[0], floor, kind=kind)
+            result = classify_delta(baseline_carrier, sample_carriers[0], floor, kind=kind)
         else:
-            result = multi_sample_verdict(baseline_output, samples, floor, kind=kind)
-        results.append((idx, result, samples[-1]))
+            result = multi_sample_verdict(baseline_carrier, sample_carriers, floor, kind=kind)
+        # Persist the ablated assistant text (never the logprob carrier) so the
+        # influence row's ablated_output TEXT column stays a human-readable reply.
+        results.append((idx, result, sample_chats[-1].text))
 
     return baseline_output, floor, results
 

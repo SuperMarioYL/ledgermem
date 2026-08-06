@@ -216,10 +216,22 @@ class LedgerStore:
         turn_key: str | None = None,
         created_at: str | None = None,
     ) -> int:
-        """Insert a captured turn; return its integer id."""
+        """Insert a captured turn; return its integer id.
+
+        Idempotent on ``turn_key``: a turn's ``turn_key`` is ``TEXT UNIQUE``
+        (``_SCHEMA``), so re-inserting the SAME keyed turn — the documented
+        ``capture``→``replay`` flow, or re-running ``replay`` to iterate
+        against the same ledger — would raise ``sqlite3.IntegrityError``.
+        ``INSERT OR REPLACE`` turns that collision into a *replace*: the old
+        turn row is deleted (``memory_row`` + ``influence`` cascade-drop with
+        it) and a fresh turn is inserted, so re-running ``replay`` on a keyed
+        trace is idempotent rather than a crash. ``turn_key = NULL`` (no key)
+        never collides (SQL NULLs are distinct), so un-keyed turns still
+        insert as distinct rows.
+        """
         cur = self._conn.execute(
             """
-            INSERT INTO turn (turn_key, prompt, output, endpoint_config, created_at)
+            INSERT OR REPLACE INTO turn (turn_key, prompt, output, endpoint_config, created_at)
             VALUES (?, ?, ?, ?, ?)
             """,
             (

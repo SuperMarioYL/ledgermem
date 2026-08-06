@@ -9,6 +9,7 @@ The stub is built so that removing a *relevant* memory row changes the output
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -245,13 +246,6 @@ def test_token_logprob_raises_clear_message() -> None:
     assert "unknown metric" not in str(exc.value)
 
 
-def test_ablate_turn_with_token_logprob_raises_clear_not_unknown() -> None:
-    trace = read_trace(FIXTURE)
-    with pytest.raises(ValueError) as exc:
-        ablation.ablate_turn(trace, StubClient(), baseline_samples=2, kind="token_logprob")
-    assert "logprobs" in str(exc.value)
-
-
 def test_run_replay_with_token_set_jaccard_kind_persists(tmp_path: Path) -> None:
     ledger_path = str(tmp_path / "ledger.db")
     ablation.run_replay(
@@ -386,3 +380,202 @@ def test_replay_cli_threads_kind_and_ablation_samples(monkeypatch, tmp_path: Pat
     assert captured["kind"] == "token_set_jaccard"
     assert captured["ablation_samples"] == 2
     assert captured["baseline_samples"] == 2
+
+
+# ---------------------------------------------------------------------------
+# v0.3.0 — fix-replay-turn-key-unique-crash + complete-token-logprob-delta-kind
+# ---------------------------------------------------------------------------
+
+
+def test_run_replay_twice_on_keyed_trace_is_idempotent(tmp_path: Path) -> None:
+    """Replay x2 on the SAME keyed ledger must not crash and must not stack rows.
+
+    Regression for the turn_key UNIQUE crash: the sample fixture carries
+    ``turn_key="sample-claude-code-turn-001"``, so a second ``replay`` against
+    the same ledger used to raise ``sqlite3.IntegrityError: UNIQUE constraint
+    failed: turn.turn_key`` (capture->replay and the iterate loop both hit it).
+    With ``INSERT OR REPLACE`` the second run replaces the turn
+    (cascade-dropping its rows + influence) and re-inserts, so the row count
+    stays correct (one run's worth, not two stacked).
+    """
+    ledger_path = str(tmp_path / "ledger.db")
+
+    turn_id_1 = ablation.run_replay(
+        trace=str(FIXTURE),
+        ledger_path=ledger_path,
+        baseline_samples=3,
+        client_factory=lambda t, s, temp: StubClient(),
+    )
+    # Second replay on the SAME keyed ledger must not raise (the crash site).
+    turn_id_2 = ablation.run_replay(
+        trace=str(FIXTURE),
+        ledger_path=ledger_path,
+        baseline_samples=3,
+        client_factory=lambda t, s, temp: StubClient(),
+    )
+
+    trace = read_trace(FIXTURE)
+    store = LedgerStore.open(ledger_path)
+    try:
+        # The keyed turn was replaced (not duplicated): one turn row for the key.
+        keyed = [t for t in store.list_turns() if t.turn_key == trace.turn_key]
+        assert len(keyed) == 1
+        assert keyed[0].id == turn_id_2
+        # Memory rows + influence reflect ONE run, not two stacked runs.
+        assert len(store.get_memory_rows(turn_id_2)) == len(trace.rows)
+        assert len(store.get_influence(turn_id_2)) == len(trace.rows)
+        # The old turn's rows are gone (cascade-dropped), not lingering.
+        assert store.get_memory_rows(turn_id_1) == []
+        assert store.get_influence(turn_id_1) == []
+    finally:
+        store.close()
+
+
+class LogprobStubClient:
+    """Deterministic replay stub that returns per-token logprobs.
+
+    Records the overrides each ``complete()`` was called with so a test can
+    assert that ``--kind token_logprob`` asked the client for logprobs. The
+    logprobs are identical across calls (deterministic baseline -> the noise
+    floor collapses), which is enough to exercise the token_logprob delta path
+    end to end without a network.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def complete(
+        self, messages: list[dict[str, str]], **overrides: object
+    ) -> ChatResult:
+        self.calls.append(dict(overrides))
+        return ChatResult(
+            text="To rate-limit /login:\nuse slowapi Limiter",
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            model="stub",
+            finish_reason="stop",
+            raw={},
+            logprobs=[
+                {"token": "To", "logprob": -0.1},
+                {"token": " rate", "logprob": -0.2},
+                {"token": "-limit", "logprob": -0.3},
+            ],
+        )
+
+
+def test_ablate_turn_token_logprob_requests_logprobs_and_computes() -> None:
+    """With --kind token_logprob the client is asked for logprobs and the delta is real.
+
+    The v0.2 stub raised "requires logprobs in the replay response"; v0.3 makes
+    the kind real: ablate_turn passes ``logprobs=True`` (+ ``top_logprobs``) on
+    every completion and computes a per-token logprob delta (no raise).
+    """
+    trace = read_trace(FIXTURE)
+    spy = LogprobStubClient()
+    baseline, floor, results = ablation.ablate_turn(
+        trace, spy, baseline_samples=3, kind="token_logprob"
+    )
+    # Every completion (baseline + one per ablated row) requested logprobs.
+    assert spy.calls, "ablation never called the client"
+    assert all(c.get("logprobs") is True for c in spy.calls), spy.calls
+    assert all(c.get("top_logprobs") == 1 for c in spy.calls)
+    # It did NOT raise (the v0.2 path did); it computed real deltas.
+    assert len(results) == len(trace.rows)
+    for _idx, result, text in results:
+        assert result.kind == "token_logprob"
+        assert 0.0 <= result.delta_score <= 1.0
+        # The persisted ablated_output carrier is the assistant text, not logprobs.
+        assert isinstance(text, str)
+        assert text.startswith("To rate-limit")
+    # Identical logprobs across a deterministic baseline -> floor collapses.
+    assert floor.spread == 0.0
+    assert floor.value == pytest.approx(0.02)
+
+
+def test_run_replay_with_token_logprob_kind_persists(tmp_path: Path) -> None:
+    """run_replay --kind token_logprob persists influence with text ablated_output."""
+    ledger_path = str(tmp_path / "ledger.db")
+    ablation.run_replay(
+        trace=str(FIXTURE),
+        ledger_path=ledger_path,
+        baseline_samples=3,
+        kind="token_logprob",
+        client_factory=lambda t, s, temp: LogprobStubClient(),
+    )
+    store = LedgerStore.open(ledger_path)
+    try:
+        turn = store.list_turns()[-1]
+        influence = store.get_influence(turn.id)
+        assert influence  # persisted
+        assert all(i.delta_kind == "token_logprob" for i in influence)
+        # The influence TEXT column holds the assistant text, never a logprob list.
+        assert all(isinstance(i.ablated_output, str) for i in influence)
+    finally:
+        store.close()
+
+
+def test_replay_client_requests_and_surfaces_logprobs() -> None:
+    """With logprobs=True the client requests logprobs and surfaces them on ChatResult.
+
+    The wire-level half of complete-token-logprob-delta-kind: the replay client
+    must put ``logprobs``/``top_logprobs`` in the request body AND parse
+    ``choices[0].logprobs.content`` onto ``ChatResult.logprobs`` so the
+    token_logprob delta has something to read.
+    """
+    import httpx
+
+    from ledgermem.replay_client import ReplayClient, ReplayConfig
+
+    captured: dict[str, object] = {}
+
+    def handler(request: "httpx.Request") -> "httpx.Response":
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"content": "hello world"},
+                        "logprobs": {
+                            "content": [
+                                {"token": "hello", "logprob": -0.1},
+                                {"token": " world", "logprob": -0.2},
+                            ]
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 2,
+                    "completion_tokens": 2,
+                    "total_tokens": 4,
+                },
+                "model": "stub-model",
+            },
+        )
+
+    client = ReplayClient(
+        ReplayConfig(
+            base_url="https://x.example/v1", model="m", seed=42, temperature=0.0
+        ),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    try:
+        res = client.complete(
+            [{"role": "user", "content": "hi"}],
+            logprobs=True,
+            top_logprobs=1,
+        )
+    finally:
+        client.close()
+
+    # The client requested logprobs in the payload...
+    assert captured["payload"]["logprobs"] is True
+    assert captured["payload"]["top_logprobs"] == 1
+    # ...and surfaced the parsed logprobs on the result.
+    assert res.logprobs == [
+        {"token": "hello", "logprob": -0.1},
+        {"token": " world", "logprob": -0.2},
+    ]
+    assert res.text == "hello world"
