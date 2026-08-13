@@ -172,3 +172,37 @@ def test_capture_from_claude_mem_export_persists_rows(tmp_path: Path) -> None:
         assert roles == ["observation", "observation", "prompt", "summary"]
     finally:
         store.close()
+
+
+# ---------------------------------------------------------------------------
+# v0.4.0 — ship-native-adapter-claude-mem-or-mem0
+# ---------------------------------------------------------------------------
+
+
+def test_claude_mem_adapter_is_a_canonical_native_module() -> None:
+    """The native claude-mem adapter ships as its own module (v0.4.0).
+
+    Regression for ship-native-adapter-claude-mem-or-mem0: v0.3.0 forced a
+    hand-transform into the generic JSONL format; v0.4.0 ships a native adapter
+    implementing ``adapters/base.MemoryAdapter`` so a user runs ``ledgermem
+    capture ./export.json --source claude-mem`` directly against their store
+    with no hand-transform. The canonical home is ``ledgermem.adapters.
+    claude_mem`` (a real module, not a stub), and the adapter registry hands out
+    THAT class — no shadow duplicate of the old in-jsonl definition.
+    """
+    import ledgermem.adapters.claude_mem as claude_mem_module
+
+    from ledgermem.adapters.base import MemoryAdapter
+    from ledgermem.adapters.claude_mem import ClaudeMemAdapter as CanonicalAdapter
+    from ledgermem.adapters.jsonl import ClaudeMemAdapter as ReexportedAdapter
+    from ledgermem.adapters.jsonl import get_adapter
+
+    # The canonical module is a first-class importable path (not only via jsonl).
+    assert hasattr(claude_mem_module, "ClaudeMemAdapter")
+    # It is a real native adapter implementing the MemoryAdapter seam.
+    assert issubclass(CanonicalAdapter, MemoryAdapter)
+    assert CanonicalAdapter().source == "claude-mem"
+    # The jsonl re-export is the SAME class object (no shadow duplicate).
+    assert ReexportedAdapter is CanonicalAdapter
+    # The registry hands out the canonical class.
+    assert isinstance(get_adapter("claude-mem"), CanonicalAdapter)

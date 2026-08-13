@@ -97,8 +97,17 @@ TOOL_CALL_MARKER = "tool_call"
 
 
 def _tool_call_names(text: str) -> list[str]:
-    """Extract the ordered tool-call names a model emitted (``tool_call:<name>``)."""
-    return re.findall(rf"{TOOL_CALL_MARKER}:(\w+)", text)
+    """Extract the ordered tool-call names a model emitted (``tool_call:<name>``).
+
+    The capture class ``[A-Za-z0-9_.\\-]+`` keeps hyphenated and dotted tool
+    names (e.g. ``read-file``, ``write.file``) intact. ``\\w+`` truncated at the
+    first ``-``/``.``, so ``read-file`` captured as ``read`` and two different
+    tools (``read-file`` vs ``read-dir``) collided into a false-inert (the
+    exact misclassification the ledger exists to prevent). Hyphens/dots are
+    common in non-OpenAI endpoints LedgerMem explicitly targets
+    (DeepSeek/Qwen/Kimi/GLM, Claude Code/Codex proxies).
+    """
+    return re.findall(rf"{TOOL_CALL_MARKER}:([A-Za-z0-9_.\-]+)", text)
 
 
 def _seq_edit_distance(x: Sequence[str], y: Sequence[str]) -> int:
@@ -264,7 +273,29 @@ def _pairwise_deltas(outputs: Sequence[str], kind: str) -> list[float]:
     deltas: list[float] = []
     for i in range(len(outputs)):
         for j in range(i + 1, len(outputs)):
-            deltas.append(compute_delta(outputs[i], outputs[j], kind))
+            a, b = outputs[i], outputs[j]
+            if kind == "token_logprob":
+                # The noise floor must be invariant to the order the baseline
+                # samples happen to be indexed in. ``token_logprob_distance`` is
+                # intentionally DIRECTIONAL for the ablation delta
+                # (``drop = mean(la) - mean(lb)``, returning 0.0 when the ablated
+                # run is *more* confident = inert), but reusing that directional
+                # function for baseline-vs-baseline pairs collapses the floor
+                # whenever the lower-indexed sample is the less-confident one —
+                # same data, a ~6x-different threshold, purely from indexing.
+                # Symmetrize ONLY the floor's pairwise delta
+                # (``max(d(a,b), d(b,a))`` == ``1 - exp(-abs(mean(la)-mean(lb)))``);
+                # the ablation delta itself stays directional via
+                # ``classify_delta``/``compute_delta``. The string kinds are
+                # symmetric already and are unaffected.
+                deltas.append(
+                    max(
+                        token_logprob_distance(a, b),
+                        token_logprob_distance(b, a),
+                    )
+                )
+            else:
+                deltas.append(compute_delta(a, b, kind))
     return deltas
 
 

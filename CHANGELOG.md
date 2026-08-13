@@ -7,8 +7,60 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Planned
-- Native claude-mem / mem0 adapters (no hand-transform step).
+- Native adapters for further stores (claude-mem is native as of v0.4.0).
 - Hosted team tier: shared-store dead-row cost dashboard + a CI "proof-of-use" gate.
+
+## [0.4.0] - 2026-08-14
+
+Three correctness fixes plus one onboarding feature: surface endpoint failures
+as a clean `ClickException` instead of a raw `ReplayError` traceback; make the
+`token_logprob` noise floor order-invariant; stop `tool_call_diff` from
+truncating hyphenated/dotted tool names (a false-inert); and ship the native
+claude-mem adapter as its own module so a user runs `ledgermem capture
+--source claude-mem` directly against their `export.json` with no hand-transform.
+
+### Fixed
+- **uncaught `ReplayError` traceback in `run_replay`
+  (`fix-replay-error-uncaught-traceback`).** `run_replay`'s try/finally only
+  closed the client, with no `except` for `ReplayError`, so any 4xx/5xx/timeout
+  from a real OpenAI-compatible endpoint (bad API key, unreachable `base_url`,
+  a non-OpenAI endpoint that rejects the `seed` field) propagated as a raw
+  `RuntimeError` traceback — exactly the broken error path the demo's mock
+  endpoint hides. `run_replay` now catches `ReplayError` and re-raises it as
+  `click.ClickException(str(exc))` so `ledgermem replay` prints a one-line
+  failure naming the endpoint/status; the `finally` client close is preserved.
+- **order-variant `token_logprob` noise floor
+  (`fix-token-logprob-noise-floor-asymmetry`).** The noise floor reused the
+  DIRECTIONAL `token_logprob_distance` for baseline-vs-baseline pairwise
+  deltas, so identical baselines yielded a ~6x-different floor purely from
+  sample indexing (decreasing-confidence order read a real floor;
+  increasing-confidence order collapsed to the `0.02` min floor because every
+  pair's drop was `<= 0`) — undermining the m1 falsifier separability claim
+  for the v0.3.0 headliner `token_logprob` kind. The floor's pairwise delta is
+  now symmetric (`max(d(a,b), d(b,a))`); `token_logprob_distance` stays
+  directional for the ablation delta itself, and the string kinds are
+  unaffected.
+- **`tool_call_diff` regex truncating hyphenated/dotted names
+  (`fix-tool-call-diff-regex-truncation`).** `_tool_call_names` extracted names
+  with `re.findall(r"tool_call:(\w+)", text)`, and `\w+` stops at the first
+  non-word char, so `read-file` captured as `read` and `write.file` as `write`
+  — two DIFFERENT tools (`read-file` vs `read-dir`) collided, the diff read
+  `0.0`, and the row was labeled `unchanged` (inert) even though it changed the
+  tool call (a false-inert, the exact misclassification the ledger exists to
+  prevent). The capture class is broadened to `[A-Za-z0-9_.\-]+` so hyphenated
+  and dotted names (DeepSeek/Qwen/Kimi/GLM, Claude Code/Codex proxies) round-trip
+  intact through render -> extract.
+
+### Added
+- **native claude-mem adapter (`ship-native-adapter-claude-mem-or-mem0`).** The
+  native claude-mem adapter now ships as its own module
+  (`ledgermem/adapters/claude_mem.py`) implementing
+  `adapters/base.MemoryAdapter`, so a user runs `ledgermem capture
+  ./export.json --source claude-mem` directly against their store with NO
+  hand-transform into the generic JSONL trace format — the largest first-use
+  friction. The generic JSONL adapter still ships for any unadapted store; this
+  supersedes the v0.1 out-of-scope deferral of native adapters (mem0 and
+  other-store native adapters remain deferred).
 
 ## [0.3.0] - 2026-08-07
 
@@ -99,7 +151,8 @@ First public release — the retrieval-attribution primitive, end to end.
 - Offline demo: `docs/demo.tape` (vhs) driven by a stdlib mock endpoint
   (`docs/mock_endpoint.py`); CI (`ci` / `release` / `demo` workflows).
 
-[Unreleased]: https://github.com/SuperMarioYL/ledgermem/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/SuperMarioYL/ledgermem/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.4.0
 [0.3.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.2.0
 [0.1.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.1.0

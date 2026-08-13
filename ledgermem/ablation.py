@@ -35,7 +35,7 @@ from ledgermem.metrics import (
     multi_sample_verdict,
     noise_floor,
 )
-from ledgermem.replay_client import ChatResult, ReplayClient, ReplayConfig
+from ledgermem.replay_client import ChatResult, ReplayClient, ReplayConfig, ReplayError
 from ledgermem.store import LedgerStore, MemoryRowRecord
 
 DEFAULT_DELTA_KIND = "edit_distance"
@@ -212,6 +212,13 @@ def run_replay(
             ablation_samples=ablation_samples,
             kind=kind,
         )
+    except ReplayError as exc:
+        # Surface endpoint failures (transport error, non-2xx status, malformed
+        # body) as a one-line ClickException the CLI prints cleanly, instead of a
+        # raw ``ReplayError(RuntimeError)`` traceback — the broken error path the
+        # demo's mock endpoint hides. Same ClickException-surfacing pattern
+        # ``_load`` already uses. The ``finally`` below still closes the client.
+        raise click.ClickException(str(exc)) from exc
     finally:
         if callable(close):
             close()

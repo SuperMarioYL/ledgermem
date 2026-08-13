@@ -12,11 +12,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import click
 import pytest
 
 from ledgermem import ablation
 from ledgermem.adapters.jsonl import Trace, read_trace
 from ledgermem.metrics import (
+    DEFAULT_MIN_FLOOR,
     DELTA_METRICS,
     NoiseFloor,
     classify_delta,
@@ -26,7 +28,7 @@ from ledgermem.metrics import (
     tool_call_diff_distance,
     token_logprob_distance,
 )
-from ledgermem.replay_client import ChatResult, ReplayConfig
+from ledgermem.replay_client import ChatResult, ReplayConfig, ReplayError
 from ledgermem.store import DELTA_KINDS, LedgerStore
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_turn.jsonl"
@@ -579,3 +581,138 @@ def test_replay_client_requests_and_surfaces_logprobs() -> None:
         {"token": " world", "logprob": -0.2},
     ]
     assert res.text == "hello world"
+
+
+# ---------------------------------------------------------------------------
+# v0.4.0 — fix-replay-error-uncaught-traceback
+# ---------------------------------------------------------------------------
+
+
+class _ReplayErrorClient:
+    """A replay client whose ``complete()`` always raises ``ReplayError``.
+
+    Regression for fix-replay-error-uncaught-traceback: ``run_replay``'s
+    try/finally only closed the client, with no ``except`` for ``ReplayError``,
+    so any 4xx/5xx/timeout from a real OpenAI-compatible endpoint propagated as a
+    raw ``RuntimeError`` traceback (the demo's mock endpoint hides this exact
+    failure path). ``run_replay`` now catches ``ReplayError`` and re-raises it as
+    ``click.ClickException(str(exc))`` so the CLI prints a one-line failure
+    naming the endpoint/status; the ``finally`` client close is preserved.
+    """
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    def complete(
+        self, messages: list[dict[str, str]], **overrides: object
+    ) -> ChatResult:
+        raise ReplayError(
+            "endpoint https://x.example/v1/chat/completions returned 401: bad key"
+        )
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_run_replay_surfaces_replay_error_as_clickexception(tmp_path: Path) -> None:
+    """A ReplayError surfaces as a clean ClickException, never a raw traceback,
+    and the client is still closed (the ``finally`` block is preserved)."""
+    raising = _ReplayErrorClient()
+    with pytest.raises(click.ClickException) as exc_info:
+        ablation.run_replay(
+            trace=str(FIXTURE),
+            ledger_path=str(tmp_path / "ledger.db"),
+            baseline_samples=3,
+            client_factory=lambda t, s, temp: raising,
+        )
+    # The one-line message names the endpoint failure (status + url), not a
+    # Python traceback. The raw ReplayError must NOT escape to the CLI.
+    msg = str(exc_info.value.message)
+    assert "401" in msg
+    assert "https://x.example/v1" in msg
+    # The finally block still closed the client (no resource leak on failure).
+    assert raising.closed is True
+
+
+# ---------------------------------------------------------------------------
+# v0.4.0 — fix-token-logprob-noise-floor-asymmetry
+# ---------------------------------------------------------------------------
+
+
+def test_token_logprob_noise_floor_is_order_invariant() -> None:
+    """The token_logprob noise floor must be invariant to baseline sample order.
+
+    Regression for fix-token-logprob-noise-floor-asymmetry: the floor reused the
+    DIRECTIONAL ``token_logprob_distance`` for baseline-vs-baseline pairwise
+    deltas, so identical baselines yielded a ~6x-different floor purely from
+    sample indexing (decreasing-confidence order read a real floor; increasing
+    order collapsed to the 0.02 min floor because every pair's drop was <= 0).
+    The floor's pairwise delta is now symmetric (``max(d(a,b), d(b,a))``) so the
+    threshold is order-invariant, while ``token_logprob_distance`` stays
+    directional for the ablation delta itself (verified below).
+    """
+    # Three single-token baselines; means -0.1 / -0.2 / -0.3 (more negative =
+    # less confident). Same data, two index orders.
+    decreasing = [[-0.1], [-0.2], [-0.3]]  # most-confident first
+    increasing = [[-0.3], [-0.2], [-0.1]]  # least-confident first (same set)
+    floor_dec = noise_floor(decreasing, kind="token_logprob")
+    floor_inc = noise_floor(increasing, kind="token_logprob")
+    # Same data, different order -> identical floor (order-invariant).
+    assert floor_dec.value == pytest.approx(floor_inc.value)
+    # The floor is NOT collapsed to the 0.02 min floor: the buggy increasing
+    # order read 0.0 (-> min floor) while decreasing read a real ~0.124 mean.
+    assert floor_dec.value > DEFAULT_MIN_FLOOR
+    assert floor_inc.value > DEFAULT_MIN_FLOOR
+
+
+def test_token_logprob_distance_stays_directional_for_ablation_delta() -> None:
+    """The ablation delta itself stays directional after the floor fix.
+
+    Guards the other half of fix-token-logprob-noise-floor-asymmetry: only the
+    noise FLOOR was symmetrized. ``token_logprob_distance`` (used by
+    ``classify_delta`` for the ablation delta) must still read 0.0 when the
+    ablated run is MORE confident than the baseline (drop <= 0 = inert), so an
+    ablated row that boosted confidence is never falsely flagged causal.
+    """
+    baseline = [-0.2]  # one-token carrier, mean -0.2
+    more_confident = [-0.1]  # mean -0.1 -> drop = -0.1 -> 0.0 (inert)
+    less_confident = [-0.3]  # mean -0.3 -> drop = +0.1 -> real delta
+    assert token_logprob_distance(baseline, more_confident) == 0.0
+    assert token_logprob_distance(baseline, less_confident) > 0.0
+
+
+# ---------------------------------------------------------------------------
+# v0.4.0 — fix-tool-call-diff-regex-truncation
+# ---------------------------------------------------------------------------
+
+
+def test_tool_call_names_keep_hyphenated_and_dotted_names() -> None:
+    """The tool-call name capture must not truncate hyphenated/dotted names.
+
+    Regression for fix-tool-call-diff-regex-truncation: ``\\w+`` stopped at the
+    first non-word char, so ``tool_call:read-file`` captured as ``read`` and
+    ``tool_call:write.file`` as ``write`` — verbatim endpoint-returned names
+    (DeepSeek/Qwen/Kimi/GLM, Claude Code/Codex proxies use hyphens/dots) got
+    mangled. The broadened capture class ``[A-Za-z0-9_.\\-]+`` round-trips them
+    intact through render -> extract.
+    """
+    from ledgermem.metrics import _tool_call_names
+
+    text = "tool_call:read-file\ntool_call:write.file\ntool_call:list_dir"
+    assert _tool_call_names(text) == ["read-file", "write.file", "list_dir"]
+
+
+def test_tool_call_diff_does_not_false_inert_on_hyphenated_collision() -> None:
+    """Two DIFFERENT hyphenated tools that share a prefix must not read as inert.
+
+    Regression for fix-tool-call-diff-regex-truncation: ``read-file`` and
+    ``read-dir`` both truncated to ``read`` under ``\\w+``, so
+    ``tool_call_diff_distance`` returned 0.0 and the row was labeled
+    ``unchanged`` (inert) even though the tool call *did* change — the exact
+    false-inert the ledger exists to prevent. The broadened capture class keeps
+    the full names, so the diff is real (1.0).
+    """
+    a = "tool_call:read-file"
+    b = "tool_call:read-dir"
+    # Before the fix this was 0.0 (a false inert); now the distinct names survive.
+    assert tool_call_diff_distance(a, b) == 1.0
