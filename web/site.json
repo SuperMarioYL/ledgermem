@@ -3,9 +3,16 @@
   "name": "ledgermem",
   "github": "https://github.com/SuperMarioYL/ledgermem",
   "host": "ledgermem.lei6393.com",
-  "lang": { "primary": "zh", "toggle": true },
-  "accent": ["#10b981", "#059669", "#34d399"],
-  "content_version": "v0.3.0",
+  "lang": {
+    "primary": "zh",
+    "toggle": true
+  },
+  "accent": [
+    "#10b981",
+    "#059669",
+    "#34d399"
+  ],
+  "content_version": "v0.5.0",
   "generated_at": "2026-08-06T19:13:22Z",
   "hero": {
     "eyebrow": {
@@ -21,9 +28,18 @@
       "en": "Leave-one-out replay proves which stored rows actually moved the output — the rest is dead weight you can safely prune."
     },
     "command": "ledgermem replay ./turn.jsonl --seed 42 --temp 0",
-    "cta": { "zh": "查看 GitHub", "en": "View on GitHub" },
-    "ctaGithub": { "zh": "Star 项目", "en": "Star the repo" },
-    "scroll": { "zh": "看看怎么证", "en": "See how it proves it" }
+    "cta": {
+      "zh": "查看 GitHub",
+      "en": "View on GitHub"
+    },
+    "ctaGithub": {
+      "zh": "Star 项目",
+      "en": "Star the repo"
+    },
+    "scroll": {
+      "zh": "看看怎么证",
+      "en": "See how it proves it"
+    }
   },
   "advantages": [
     {
@@ -35,7 +51,11 @@
         "zh": "重放一轮，直接告诉你「12 条检索记忆里有 9 条对这轮毫无影响」——这就是你会截图发出去的那句话。切到概率镜头，连那些没翻转答案、却悄悄动了逐 token 置信度的软影响行也一并抓出。",
         "en": "One replay tells you '9 of your 12 retrieved memory rows never mattered on this turn' — the line you screenshot and share. Switch to the logprob lens and it also catches the soft-influence rows — the ones that nudged per-token confidence without ever flipping the answer."
       },
-      "chips": ["› 留一法逐行消融", "› 噪声地板置信带", "› 行为 / 概率双镜头（--kind）"]
+      "chips": [
+        "› 留一法逐行消融",
+        "› 噪声地板置信带",
+        "› 行为 / 概率双镜头（--kind）"
+      ]
     },
     {
       "title": {
@@ -46,7 +66,10 @@
         "zh": "每条记忆按影响力从高到低排列，死重暗淡标红，该裁的行一目了然——不用再翻相似度猜谁有用。",
         "en": "Every row is ranked by influence, inert ones dimmed as prune candidates — no more guessing by similarity."
       },
-      "chips": ["› 终端账本界面", "› 一条命令列出可裁行"]
+      "chips": [
+        "› 终端账本界面",
+        "› 一条命令列出可裁行"
+      ]
     },
     {
       "title": {
@@ -57,7 +80,10 @@
         "zh": "重放打任意 OpenAI 兼容端点——你用哪款编码智能体、哪个模型后端都能接，它只做归因，不做检索。",
         "en": "Replay hits any OpenAI-compatible endpoint — works with whichever coding agent and model backend you run. It attributes, it never retrieves."
       },
-      "chips": ["› 固定种子 · 零温度", "› 不绑定任一模型"]
+      "chips": [
+        "› 固定种子 · 零温度",
+        "› 不绑定任一模型"
+      ]
     },
     {
       "title": {
@@ -68,10 +94,15 @@
         "zh": "列出可以安全删除的行号，删不删由你决定。它从头到尾不回写你的记忆库。",
         "en": "It lists the row ids you could safely drop — you decide whether to cut. It never writes back into your store."
       },
-      "chips": ["› --dry-run", "› 你的库你做主"]
+      "chips": [
+        "› --dry-run",
+        "› 你的库你做主"
+      ]
     }
   ],
-  "scene": { "kind": "mesh" },
+  "scene": {
+    "kind": "mesh"
+  },
   "cta": {
     "headline": {
       "zh": "把黑盒记忆变成可信账本",
@@ -81,7 +112,10 @@
       "zh": "开源 · Apache-2.0 · 一条命令在本地跑起来。",
       "en": "Open source · Apache-2.0 · runs locally in one command."
     },
-    "button": { "zh": "查看 GitHub", "en": "View on GitHub" }
+    "button": {
+      "zh": "查看 GitHub",
+      "en": "View on GitHub"
+    }
   },
   "footer": {
     "tag": {
