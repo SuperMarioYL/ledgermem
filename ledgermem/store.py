@@ -53,6 +53,16 @@ DELTA_KINDS = ("token_logprob", "edit_distance", "tool_call_diff", "token_set_ja
 #: The thresholded verdict for a single ablated row.
 DELTA_VERDICTS = ("changed", "unchanged", "degenerate")
 
+#: The endpoint_config keys a persisted turn may carry — mirrors the
+#: :meth:`ledgermem.replay_client.ReplayConfig.to_endpoint_dict` key set
+#: (base_url / model / seed / temperature) so the ledger records *how* a turn
+#: was replayed without ever storing a credential. Any other key (e.g. an
+#: accidentally copy-pasted ``api_key`` / ``authorization``) is dropped at the
+#: :meth:`LedgerStore.insert_turn` chokepoint — the single boundary every
+#: persisted turn passes through — so no caller can leak a plaintext secret
+#: into the on-disk ledger.
+ENDPOINT_CONFIG_KEYS = ("base_url", "model", "seed", "temperature")
+
 
 _SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -99,6 +109,28 @@ CREATE INDEX IF NOT EXISTS idx_influence_turn ON influence(turn_id);
 def _now() -> str:
     """Return the current UTC time as an ISO-8601 string."""
     return datetime.now(timezone.utc).isoformat()
+
+
+def _sanitize_endpoint_config(
+    endpoint_config: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Filter *endpoint_config* down to the allow-listed, credential-free keys.
+
+    The on-disk ledger must never persist a credential
+    (:meth:`ledgermem.replay_client.ReplayConfig.to_endpoint_dict` excludes the
+    API key by contract); filtering to :data:`ENDPOINT_CONFIG_KEYS` at this
+    single chokepoint covers every caller (``capture.persist_trace`` and
+    ``ablation.run_replay`` alike), so a trace whose ``endpoint`` block carries
+    a slip ``api_key`` / ``authorization`` is sanitized before ``json.dumps``
+    rather than leaked into the SQLite ``turn.endpoint_config`` column.
+    """
+    if not endpoint_config:
+        return {}
+    return {
+        key: endpoint_config[key]
+        for key in ENDPOINT_CONFIG_KEYS
+        if key in endpoint_config
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -238,7 +270,7 @@ class LedgerStore:
                 turn_key,
                 prompt,
                 output,
-                json.dumps(endpoint_config or {}, ensure_ascii=False),
+                json.dumps(_sanitize_endpoint_config(endpoint_config), ensure_ascii=False),
                 created_at or _now(),
             ),
         )

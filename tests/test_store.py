@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from ledgermem.store import DELTA_KINDS, LedgerStore
+from ledgermem.store import DELTA_KINDS, ENDPOINT_CONFIG_KEYS, LedgerStore
 
 
 @pytest.fixture()
@@ -261,3 +263,63 @@ def test_insert_turn_distinct_when_turn_key_is_null(store: LedgerStore) -> None:
     assert a != b
     turns = store.list_turns()
     assert len(turns) == 2
+
+
+# ---------------------------------------------------------------------------
+# v0.5.0 — fix-ledger-persists-trace-api-key
+# ---------------------------------------------------------------------------
+
+
+def test_insert_turn_strips_credentials_from_endpoint_config(store: LedgerStore) -> None:
+    """insert_turn is the chokepoint that strips credentials from endpoint_config.
+
+    Regression for fix-ledger-persists-trace-api-key: ``run_replay`` built the
+    persisted endpoint as ``dict(parsed.endpoint or {})`` and only updated
+    seed/temp/base_url/model (never removing ``api_key``), and
+    ``capture.persist_trace`` passed ``trace.endpoint`` through unfiltered — so
+    a trace whose endpoint block carried a copy-pasted ``api_key`` leaked
+    verbatim into the SQLite ``turn.endpoint_config`` column, violating the
+    ``to_endpoint_dict`` "never stores the credential" invariant. ``insert_turn``
+    now filters to the allow-listed key set (base_url/model/seed/temperature)
+    before ``json.dumps``, so no caller (current or future) can persist a
+    credential.
+    """
+    secret_cfg = {
+        "base_url": "https://x.example/v1",
+        "model": "gpt-4o-mini",
+        "seed": 42,
+        "temperature": 0.0,
+        "api_key": "sk-SECRET",
+        "authorization": "Bearer sk-OTHER",
+        "extra_field": "should-not-survive",
+    }
+    turn_id = store.insert_turn(prompt="p", endpoint_config=secret_cfg)
+    persisted = store.get_turn(turn_id).endpoint_config
+
+    # No credential-shaped field (and no stray field) survives.
+    assert "api_key" not in persisted
+    assert "authorization" not in persisted
+    assert "extra_field" not in persisted
+    assert "sk-SECRET" not in json.dumps(persisted)
+    assert "sk-OTHER" not in json.dumps(persisted)
+    # The allow-listed to_endpoint_dict key set survives intact.
+    assert persisted["base_url"] == "https://x.example/v1"
+    assert persisted["model"] == "gpt-4o-mini"
+    assert persisted["seed"] == 42
+    assert persisted["temperature"] == 0.0
+    # Whitelist (not just a key-pop): exactly the allow-listed keys persist.
+    assert set(persisted) == set(ENDPOINT_CONFIG_KEYS)
+
+
+def test_insert_turn_handles_none_and_empty_endpoint_config(store: LedgerStore) -> None:
+    """None / empty endpoint_config round-trip to {} after the sanitize chokepoint.
+
+    Guards the v0.5.0 sanitize helper against a regression that would break the
+    default (no-config) capture/replay path: ``_sanitize_endpoint_config(None)``
+    and ``_sanitize_endpoint_config({})`` must both yield ``{}``, so un-keyed
+    turns and turns with no endpoint block still persist cleanly.
+    """
+    a = store.insert_turn(prompt="none cfg", endpoint_config=None)
+    b = store.insert_turn(prompt="empty cfg", endpoint_config={})
+    assert store.get_turn(a).endpoint_config == {}
+    assert store.get_turn(b).endpoint_config == {}

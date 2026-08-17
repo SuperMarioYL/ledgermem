@@ -235,11 +235,19 @@ class ReplayClient:
         message = choice.get("message") or {}
         text = message.get("content")
         tool_calls = list(message.get("tool_calls") or [])
-        if text is None:
-            # Some endpoints stream reasoning-only or tool-call-only replies.
+        if not text:
+            # Some endpoints return content=None OR content="" (empty string,
+            # not null) for reasoning-only / tool-call-only replies — a shape
+            # several non-OpenAI proxies / vLLM-style servers LedgerMem targets
+            # (DeepSeek/Qwen/Kimi/GLM, Claude Code/Codex proxies) emit. Treating
+            # an empty string the same as null here renders the tool_call:<name>
+            # markers into `text` whenever content is absent OR empty; otherwise
+            # `content=""` + tool_calls would leave `text` blank and
+            # tool_call_diff would return 0.0 for both runs (a false inert).
             # When there are tool calls, render each as `tool_call:<name>` so
             # the delta metrics (incl. tool_call_diff) still run; otherwise fall
-            # back to an empty string so the metric still runs.
+            # back to an empty string via "\n".join([]) so a genuinely-empty
+            # reply still reads as degenerate, not as a false inert.
             from ledgermem.metrics import TOOL_CALL_MARKER
 
             rendered = []

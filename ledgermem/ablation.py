@@ -25,6 +25,7 @@ from typing import Any, Callable, Protocol, Sequence
 import click
 
 from ledgermem.adapters.jsonl import Trace, read_trace
+from ledgermem.capture import warn_endpoint_credentials
 from ledgermem.metrics import (
     VERDICT_CHANGED,
     VERDICT_DEGENERATE,
@@ -200,6 +201,10 @@ def run_replay(
     Returns the persisted turn id.
     """
     parsed = read_trace(trace)
+    # Defense in depth on top of the silent store-boundary strip: warn when the
+    # trace endpoint carries an unused credential-shaped field (the key is read
+    # from LEDGERMEM_API_KEY, never from the trace). insert_turn still strips it.
+    warn_endpoint_credentials(parsed.endpoint)
     factory = client_factory or _default_client_factory
 
     client = factory(parsed, seed, temperature)

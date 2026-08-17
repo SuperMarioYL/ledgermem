@@ -716,3 +716,176 @@ def test_tool_call_diff_does_not_false_inert_on_hyphenated_collision() -> None:
     b = "tool_call:read-dir"
     # Before the fix this was 0.0 (a false inert); now the distinct names survive.
     assert tool_call_diff_distance(a, b) == 1.0
+
+
+# ---------------------------------------------------------------------------
+# v0.5.0 — fix-replay-client-empty-content-drops-tool-calls
+# ---------------------------------------------------------------------------
+
+
+def _tool_call_message(content: str | None, name: str | None) -> dict:
+    """Build a choices[0].message carrying optional content + one tool call.
+
+    Mirrors the wire shape of non-OpenAI proxies / vLLM-style servers that emit
+    ``content: ""`` (or ``null``) alongside ``tool_calls``.
+    """
+    message: dict[str, object] = {"content": content}
+    if name is not None:
+        message["tool_calls"] = [
+            {"id": "call_1", "type": "function", "function": {"name": name}}
+        ]
+    return {"choices": [{"message": message, "finish_reason": "tool_calls"}], "usage": {}}
+
+
+def test_parse_renders_tool_call_markers_for_empty_string_content() -> None:
+    """content="" (not just None) must render the tool_call:<name> marker.
+
+    Regression for fix-replay-client-empty-content-drops-tool-calls: ``_parse``
+    only rendered the markers when ``content is None``, so endpoints that
+    return ``content: ""`` alongside ``tool_calls`` (DeepSeek/Qwen/Kimi/GLM,
+    Claude Code/Codex proxies) skipped the branch and ``ChatResult.text``
+    stayed ``""``. ``tool_call_diff_distance`` then read ``[]`` for BOTH the
+    baseline and the ablated run and returned ``0.0`` — a false inert for the
+    exact metric the ledger exists to make trustworthy. The guard is now
+    ``if not text:`` so an empty string is treated the same as null.
+    """
+    from ledgermem.replay_client import ReplayClient
+
+    read = ReplayClient._parse(_tool_call_message("", "read-file"))
+    write = ReplayClient._parse(_tool_call_message("", "write-dir"))
+    # Markers ARE rendered into text for empty-string content (not dropped).
+    assert read.text == "tool_call:read-file"
+    assert write.text == "tool_call:write-dir"
+    # A real tool-call change reads as a non-zero diff. Before the fix both
+    # texts were "" -> _tool_call_names("") == [] for both sides -> 0.0 (inert).
+    assert tool_call_diff_distance(read.text, write.text) == 1.0
+
+    # The None-content path still renders the markers (non-regression).
+    none_content = ReplayClient._parse(_tool_call_message(None, "read-file"))
+    assert none_content.text == "tool_call:read-file"
+
+    # The genuinely-empty path (no tool_calls) still yields "" -> degenerate,
+    # so degenerate-detection is unchanged for truly empty replies.
+    blank = ReplayClient._parse(_tool_call_message("", None))
+    assert blank.text == ""
+    floor = NoiseFloor(mean=0.0, spread=0.0, value=0.02, samples=3)
+    assert classify_delta("a real baseline", blank.text, floor).verdict == "degenerate"
+
+
+def test_tool_call_diff_false_inerts_on_empty_content_before_fix() -> None:
+    """The exact false-inert the v0.5.0 fix removes, stated as a delta check.
+
+    Two empty-content + tool-call replies that call DIFFERENT tools must NOT
+    read as a 0.0 (inert) delta. Before the fix both parsed to ``""`` and
+    ``tool_call_diff_distance("", "")`` returned ``0.0``; with the markers
+    rendered the distinct tool names survive and the diff is maximal.
+    """
+    from ledgermem.replay_client import ReplayClient
+
+    a = ReplayClient._parse(_tool_call_message("", "read-file")).text
+    b = ReplayClient._parse(_tool_call_message("", "write-dir")).text
+    assert a != b
+    assert tool_call_diff_distance(a, b) > 0.0
+
+
+# ---------------------------------------------------------------------------
+# v0.5.0 — add-trace-endpoint-credential-preflight-warning
+# ---------------------------------------------------------------------------
+
+
+def test_run_replay_warns_and_strips_credential_in_trace_endpoint(
+    tmp_path: Path, capsys
+) -> None:
+    """run_replay warns when the trace endpoint carries an unused credential.
+
+    Regression for add-trace-endpoint-credential-preflight-warning: the silent
+    store-boundary strip (fix-ledger-persists-trace-api-key) guarantees no
+    credential is persisted, but a user who copy-pasted a working config block
+    into the trace is shipping an unused (and about-to-be-dropped) key. The
+    trace-load path now emits a one-line stderr warning naming the field and
+    pointing at ``LEDGERMEM_API_KEY``; the credential is still stripped from the
+    persisted ledger.
+    """
+    base = read_trace(FIXTURE)
+    poisoned = Trace(
+        prompt=base.prompt,
+        rows=base.rows,
+        endpoint={
+            **base.endpoint,
+            "api_key": "sk-SECRET",
+            "authorization": "Bearer sk-OTHER",
+        },
+        turn_key=base.turn_key,
+    )
+    poisoned_path = tmp_path / "poisoned.jsonl"
+    from ledgermem.adapters.jsonl import write_trace
+
+    write_trace(poisoned, poisoned_path)
+
+    ablation.run_replay(
+        trace=str(poisoned_path),
+        ledger_path=str(tmp_path / "ledger.db"),
+        baseline_samples=3,
+        client_factory=lambda t, s, temp: StubClient(),
+    )
+
+    err = capsys.readouterr().err
+    assert "api_key" in err
+    assert "authorization" in err
+    assert "LEDGERMEM_API_KEY" in err
+    assert "warning" in err  # a warning, not a silent drop
+
+    # The store-boundary strip is the guarantee: no credential persists.
+    store = LedgerStore.open(str(tmp_path / "ledger.db"))
+    try:
+        turn = store.list_turns()[-1]
+        cfg = turn.endpoint_config
+        assert "api_key" not in cfg
+        assert "authorization" not in cfg
+        assert "sk-SECRET" not in json.dumps(cfg)
+        # The allow-listed keys survive the strip.
+        assert cfg["seed"] == 42
+        assert cfg["temperature"] == 0.0
+    finally:
+        store.close()
+
+
+def test_persist_trace_warns_on_credential_in_trace_endpoint(capsys) -> None:
+    """persist_trace (capture) warns on a credential-shaped trace endpoint field.
+
+    The other half of add-trace-endpoint-credential-preflight-warning: the
+    capture trace-load path emits the same one-line stderr warning so a user
+    who copy-pasted a working config block into a native-export sidecar
+    ``<trace>.turn.json`` is told the credential is unused for replay (auth
+    comes from ``LEDGERMEM_API_KEY``) and will be stripped from the ledger.
+    """
+    from ledgermem import capture
+
+    trace = Trace(
+        prompt="p",
+        rows=[],
+        endpoint={
+            "base_url": "https://x.example/v1",
+            "model": "m",
+            "seed": 42,
+            "temperature": 0.0,
+            "api_key": "sk-SECRET",
+            "authorization": "Bearer sk-OTHER",
+        },
+        turn_key=None,
+    )
+    store = LedgerStore.open(":memory:")
+    try:
+        turn_id = capture.persist_trace(trace, store)
+        persisted = store.get_turn(turn_id).endpoint_config
+    finally:
+        store.close()
+
+    err = capsys.readouterr().err
+    assert "api_key" in err
+    assert "authorization" in err
+    assert "LEDGERMEM_API_KEY" in err
+    # And the strip still guarantees no leak via the capture path too.
+    assert "api_key" not in persisted
+    assert "authorization" not in persisted
+    assert set(persisted) == {"base_url", "model", "seed", "temperature"}

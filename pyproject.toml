@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ledgermem"
-version = "0.4.0"
+version = "0.5.0"
 description = "Retrieval-attribution ledger for agent memory: prove which stored memory rows actually changed an agent's action, by leave-one-out replay ablation."
 readme = "README.md"
 requires-python = ">=3.12"

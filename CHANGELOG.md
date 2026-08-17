@@ -10,6 +10,63 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Native adapters for further stores (claude-mem is native as of v0.4.0).
 - Hosted team tier: shared-store dead-row cost dashboard + a CI "proof-of-use" gate.
 
+## [0.5.0] - 2026-08-17
+
+Two trust-invariant fixes plus regression tests and a defense-in-depth warning:
+stop `_parse` from dropping `tool_call` markers when `content` is an empty
+string (a false-inert for `tool_call_diff`); strip `api_key`/`authorization`
+from `endpoint_config` at the `insert_turn` chokepoint so the ledger never
+persists a plaintext credential; lock both fixes in with regression tests; and
+warn at capture/replay load when a trace endpoint carries an unused
+credential-shaped field.
+
+### Fixed
+- **`_parse` dropping tool-call markers on empty-string content
+  (`fix-replay-client-empty-content-drops-tool-calls`).** `_parse` only
+  rendered `tool_call:<name>` markers into `ChatResult.text` when
+  `message.get("content") is None`. Endpoints that return `"content": ""`
+  (empty string, not null) alongside `tool_calls` — a shape several non-OpenAI
+  proxies / vLLM-style servers LedgerMem targets (DeepSeek/Qwen/Kimi/GLM,
+  Claude Code/Codex proxies) emit — skipped the branch, so `ChatResult.text`
+  stayed `""`. For `--kind tool_call_diff`, `_tool_call_names("")` returned
+  `[]` for BOTH the baseline and the ablated run, so `tool_call_diff_distance`
+  hit the `if not na and not nb: return 0.0` branch and the row was labeled
+  `unchanged` (inert) even though the tool call actually changed — the exact
+  false-inert the ledger exists to prevent. The guard is now `if not text:` so
+  an empty-string content is treated the same as null; the no-tool-call path
+  still falls back to `""` via `"\n".join([])`, so degenerate-detection is
+  unchanged for genuinely empty replies.
+- **plaintext `api_key`/`authorization` persisted in `turn.endpoint_config`
+  (`fix-ledger-persists-trace-api-key`).** `run_replay` built the persisted
+  endpoint as `dict(parsed.endpoint or {})` and only updated seed/temperature/
+  base_url/model — never removing `api_key` — and `capture.persist_trace`
+  passed `trace.endpoint` through unfiltered, so a trace whose endpoint block
+  carried a copy-pasted `api_key` leaked verbatim into the SQLite
+  `turn.endpoint_config` column, violating the `to_endpoint_dict` "never stores
+  the credential" invariant. `LedgerStore.insert_turn` (the single chokepoint)
+  now filters `endpoint_config` to the allow-listed `to_endpoint_dict` key set
+  (base_url/model/seed/temperature) before `json.dumps`, so no caller — current
+  or future — can persist a credential.
+
+### Added
+- **regression tests for the v0.5.0 fixes
+  (`add-regression-tests-for-v0.5.0-fixes`).** Two mutation-catching tests
+  lock the fixes in: `tests/test_ablation.py` asserts `content=""` +
+  `tool_calls=[{function:{name:"read-file"}}]` renders the `tool_call:read-file`
+  marker into `ChatResult.text` and that a `write-dir` variant yields a non-zero
+  `tool_call_diff_distance` (and that a genuinely-empty reply still reads
+  `degenerate`); `tests/test_store.py` asserts a trace endpoint carrying
+  `api_key="sk-SECRET"` + a stray `authorization` has neither key in the
+  persisted `turn.endpoint_config` while the allow-listed keys survive.
+- **trace-endpoint credential preflight warning
+  (`add-trace-endpoint-credential-preflight-warning`).** The store-boundary
+  strip is silent, so a user who copy-pasted a working config block into a
+  trace `endpoint` is shipping a credential that is both unused for replay
+  (the key is read from `LEDGERMEM_API_KEY`, never from the trace) and about
+  to be dropped. `capture.persist_trace` and `ablation.run_replay` now emit a
+  one-line stderr warning naming the offending field and pointing at
+  `LEDGERMEM_API_KEY` (defense in depth on top of the silent strip).
+
 ## [0.4.0] - 2026-08-14
 
 Three correctness fixes plus one onboarding feature: surface endpoint failures
@@ -151,7 +208,8 @@ First public release — the retrieval-attribution primitive, end to end.
 - Offline demo: `docs/demo.tape` (vhs) driven by a stdlib mock endpoint
   (`docs/mock_endpoint.py`); CI (`ci` / `release` / `demo` workflows).
 
-[Unreleased]: https://github.com/SuperMarioYL/ledgermem/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/SuperMarioYL/ledgermem/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.5.0
 [0.4.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.4.0
 [0.3.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.2.0

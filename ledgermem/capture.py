@@ -32,6 +32,40 @@ from ledgermem.adapters.jsonl import Trace, get_adapter, read_trace
 from ledgermem.replay_client import ReplayConfig
 from ledgermem.store import LedgerStore
 
+#: Endpoint-config fields that look like credentials. They are never used for a
+#: replay — :func:`ledgermem.ablation._default_client_factory` reads the key
+#: from ``LEDGERMEM_API_KEY`` and never from the trace — and are stripped from
+#: the persisted ledger at the :meth:`ledgermem.store.LedgerStore.insert_turn`
+#: boundary (only the :data:`~ledgermem.store.ENDPOINT_CONFIG_KEYS` survive).
+#: Their presence in a trace ``endpoint`` is almost always a copy-paste slip,
+#: so the trace-load path warns (defense in depth on top of the silent strip).
+_CREDENTIAL_FIELDS = ("api_key", "authorization")
+
+
+def warn_endpoint_credentials(endpoint: dict[str, Any] | None) -> None:
+    """Warn (stderr) when *endpoint* carries an unused credential-shaped field.
+
+    Defense in depth on top of the silent store-boundary strip in
+    :meth:`ledgermem.store.LedgerStore.insert_turn`: a user who copy-pasted a
+    working config block into a trace ``endpoint`` is shipping a credential
+    that is both unused for replay (auth comes from ``LEDGERMEM_API_KEY``,
+    never from the trace) AND about to be silently dropped from the persisted
+    ledger. This one-line stderr warning names the offending field and points
+    the user at the env var so they understand why auth behaves the way it
+    does. The store-boundary strip is the guarantee; this warning is the UX.
+    """
+    if not endpoint:
+        return
+    for field in _CREDENTIAL_FIELDS:
+        if endpoint.get(field):
+            click.echo(
+                f"warning: trace endpoint carries {field!r}, which is unused "
+                f"for replay (auth comes from $LEDGERMEM_API_KEY) and will be "
+                f"stripped from the persisted ledger; remove it from the trace "
+                f"endpoint.",
+                err=True,
+            )
+
 
 def load_trace(trace_path: str, source: str | None) -> Trace:
     """Resolve *trace_path* + *source* into an in-memory :class:`Trace`.
@@ -67,7 +101,12 @@ def persist_trace(trace: Trace, store: LedgerStore) -> int:
 
     Returns the new turn id. Memory rows are bulk-inserted via the store's
     adapter-row helper, so they keep their ``source`` / ``role`` / ``external_id``.
+
+    Warns (stderr) when the trace ``endpoint`` carries an unused
+    credential-shaped field; the store-boundary strip in :meth:`insert_turn`
+    still guarantees no credential is persisted.
     """
+    warn_endpoint_credentials(trace.endpoint)
     turn_id = store.insert_turn(
         prompt=trace.prompt,
         output=trace.baseline_output,
