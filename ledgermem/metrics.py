@@ -384,9 +384,17 @@ def classify_delta(
     score = compute_delta(baseline_output, ablated_output, kind)
     if score > floor_value:
         margin = score - floor_value
-        # Scale confidence by the noise spread; fall back to the margin itself
-        # when the baseline was perfectly deterministic (spread == 0).
-        scale = spread if spread > 0 else max(margin, 1e-6)
+        # Scale confidence by the noise spread so a large movement over a
+        # *tight* baseline is more confident than the same movement over a
+        # jittery one. When the baseline was perfectly deterministic
+        # (spread == 0 — the advertised temperature-0 / fixed-seed replay), use
+        # an absolute reference scale of 1.0 so confidence = 1 - exp(-margin)
+        # increases monotonically with how far above the floor the delta sits.
+        # The previous ``max(margin, 1e-6)`` collapsed to ``margin`` for any
+        # margin > 1e-6, making margin/scale == 1 and confidence == 1-exp(-1)
+        # ~= 0.632 for EVERY changed row regardless of magnitude — defeating
+        # the "how far above the floor" intent in exactly the default config.
+        scale = spread if spread > 0 else 1.0
         confidence = 1.0 - math.exp(-margin / scale)
         verdict = VERDICT_CHANGED
     else:

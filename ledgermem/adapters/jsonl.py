@@ -43,6 +43,7 @@ from typing import Any, Iterable
 
 from ledgermem.adapters.base import MemoryAdapter, MemoryRowDict
 from ledgermem.adapters.claude_mem import ClaudeMemAdapter
+from ledgermem.store import MEMORY_ROLES, MEMORY_SOURCES
 
 # ---------------------------------------------------------------------------
 # mem0 get_all() adapter
@@ -183,6 +184,38 @@ def write_trace(trace: Trace, path: str | Path) -> Path:
     return path
 
 
+def _validate_row_fields(row: dict[str, Any], path: Path, lineno: int) -> None:
+    """Fail fast on a hand-edited row missing/invalid source/role/content.
+
+    Without this, a row missing ``source``/``role``/``content`` copied verbatim
+    into the trace raises a late ``KeyError`` in the bulk
+    :meth:`ledgermem.store.LedgerStore.insert_memory_rows` (which indexes
+    ``row["source"]`` / ``row["role"]`` / ``row["content"]`` directly) AFTER the
+    full N+1 ablation has already run — a raw traceback exactly when the
+    ledger's result is most valuable. Validating at load time with a
+    line-numbered message surfaces the error before any endpoint call. The
+    vocabulary check (source in :data:`MEMORY_SOURCES`, role in
+    :data:`MEMORY_ROLES`) keeps the bulk-insert path consistent with the
+    single-row :meth:`LedgerStore.insert_memory_row` check, which the bulk path
+    otherwise bypasses.
+    """
+    for field in ("source", "role", "content"):
+        if field not in row:
+            raise ValueError(
+                f"{path}:{lineno}: row record missing required field {field!r}"
+            )
+    if row["source"] not in MEMORY_SOURCES:
+        raise ValueError(
+            f"{path}:{lineno}: unknown memory source {row['source']!r}; "
+            f"expected one of {MEMORY_SOURCES}"
+        )
+    if row["role"] not in MEMORY_ROLES:
+        raise ValueError(
+            f"{path}:{lineno}: unknown memory role {row['role']!r}; "
+            f"expected one of {MEMORY_ROLES}"
+        )
+
+
 def read_trace(path: str | Path) -> Trace:
     """Read a LedgerMem trace JSONL file into a :class:`Trace`.
 
@@ -211,6 +244,7 @@ def read_trace(path: str | Path) -> Trace:
             turn_obj = obj
         elif kind == "row":
             row = {k: v for k, v in obj.items() if k != "kind"}
+            _validate_row_fields(row, path, lineno)
             rows.append(row)  # type: ignore[arg-type]
         else:
             raise ValueError(

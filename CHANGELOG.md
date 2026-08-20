@@ -10,6 +10,71 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Native adapters for further stores (claude-mem is native as of v0.4.0).
 - Hosted team tier: shared-store dead-row cost dashboard + a CI "proof-of-use" gate.
 
+## [0.6.0] - 2026-08-21
+
+Three correctness fixes on the trace/metrics error-surfacing lane plus regression
+tests: surface a missing/malformed trace (and a hand-edited row missing
+source/role/content) as a clean `ClickException` instead of a raw traceback,
+failing fast before any endpoint call; stop `--kind token_logprob` from silently
+labeling every row inert when an endpoint accepts `logprobs=True` but returns no
+logprobs; and make the confidence band vary with the delta at temperature-0
+instead of collapsing to a constant `1-exp(-1)`.
+
+### Fixed
+- **raw traceback on a missing/malformed trace
+  (`fix-trace-load-errors-raw-traceback`).** `run_replay` called `read_trace`
+  outside any error guard (the v0.4.0 `ReplayError` catch starts only at the
+  ablation), and `cli.main` catches only `ClickException`/`Abort`, so
+  `ledgermem replay/capture <missing-or-malformed>` aborted with a raw Python
+  traceback — the same broken-error-path class the v0.4.0 `ReplayError` fix
+  closed for endpoint failures. `read_trace` also copied each row verbatim with
+  no field check, so a hand-edited JSONL row missing `source`/`role`/`content`
+  raised a raw `KeyError` in the bulk `insert_memory_rows` AFTER the full N+1
+  ablation had already run. `read_trace` now validates required row fields
+  (source/role/content, with source in `MEMORY_SOURCES` and role in
+  `MEMORY_ROLES`) at load time with a line-numbered message, and `run_replay`/
+  `run_capture` catch `ValueError`/`KeyError`/`FileNotFoundError` around the
+  trace-load call and the persist block, re-raising as `ClickException` so the
+  error is a one-line message, not a traceback — and fails fast before any
+  endpoint call.
+- **silent all-inert ledger for `--kind token_logprob` when the endpoint
+  returns no logprobs (`fix-token-logprob-silent-all-inert`).** When an endpoint
+  accepts `logprobs=True` but returns `logprobs:null` / omits
+  `choices[0].logprobs.content` (common for the non-OpenAI deployments LedgerMem
+  targets — DeepSeek/Qwen/Kimi/GLM, vLLM/proxy configs), the parsed carrier was
+  `[]`. `token_logprob_distance([], [])` returned `0.0` and `classify_delta`
+  skipped the degenerate branch because the baseline was ALSO empty, so every
+  ablated row read `unchanged` (inert) — a silent false-inert ledger claiming
+  nothing mattered, with no warning that logprobs were never returned.
+  `ablate_turn` now raises when the baseline carrier is empty for
+  `token_logprob`, so `run_replay` surfaces it as a `ClickException` (the
+  operator is told the endpoint returned no logprobs) instead of producing an
+  all-inert ledger. The raise fires after the baseline samples and before the
+  per-row N+1 ablation, so the expensive ablation does not run pointlessly.
+- **confidence band collapsing to a constant `0.632` at temperature-0
+  (`fix-confidence-band-degenerate-at-temp-zero`).** At the advertised
+  temperature-0 / fixed-seed replay the baseline is deterministic
+  (`spread == 0`), so `scale = max(margin, 1e-6)` collapsed to `margin`, making
+  `margin/scale == 1` and `confidence == 1-exp(-1) ~= 0.632` for EVERY changed
+  row regardless of whether the delta cleared the floor by `0.03` or `0.9`. The
+  TUI / text-fallback "conf" column thus showed the same value for all causal
+  rows, defeating the documented "how far above the floor" intent in exactly the
+  default config the tool ships. The deterministic-baseline fallback is now an
+  absolute `1.0`, so `confidence = 1-exp(-margin)` increases monotonically with
+  how far above the floor the delta sits; the `spread > 0` (jittery baseline)
+  path is unchanged.
+
+### Added
+- **regression tests for the v0.6.0 fixes
+  (`add-regression-tests-for-v0.6.0-fixes`).** Ten tests in
+  `tests/test_ablation.py` lock the fixes in: a missing/malformed trace and a row
+  missing/invalid source/role/content surface as a `ClickException` (and fail
+  fast at load before the client factory — and thus the N+1 ablation — is
+  invoked); `--kind token_logprob` against an endpoint returning no logprobs
+  raises (not silently inert), and the raise fires before the per-row ablation;
+  and at `spread == 0` confidence varies with the delta margin instead of
+  collapsing to the constant `1-exp(-1)`.
+
 ## [0.5.0] - 2026-08-17
 
 Two trust-invariant fixes plus regression tests and a defense-in-depth warning:

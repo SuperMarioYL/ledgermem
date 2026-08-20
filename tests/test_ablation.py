@@ -10,6 +10,7 @@ The stub is built so that removing a *relevant* memory row changes the output
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import click
@@ -889,3 +890,261 @@ def test_persist_trace_warns_on_credential_in_trace_endpoint(capsys) -> None:
     assert "api_key" not in persisted
     assert "authorization" not in persisted
     assert set(persisted) == {"base_url", "model", "seed", "temperature"}
+
+
+# ---------------------------------------------------------------------------
+# v0.6.0 — fix-trace-load-errors-raw-traceback
+# ---------------------------------------------------------------------------
+
+
+def _write_trace(tmp_path: Path, lines: list[str]) -> Path:
+    """Write a list of JSONL records to a trace file and return the path."""
+    path = tmp_path / "trace.jsonl"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_read_trace_missing_file_raises_value_error(tmp_path: Path) -> None:
+    """A missing trace file raises ValueError (surfaced as ClickException at the
+    CLI), never a raw FileNotFoundError traceback — the trace CLI arg is
+    click.Path(exists=False) so click does not guard the missing-file case."""
+    with pytest.raises(ValueError) as exc:
+        read_trace(tmp_path / "does-not-exist.jsonl")
+    assert "not found" in str(exc.value)
+
+
+def test_read_trace_row_missing_required_field_fails_fast(tmp_path: Path) -> None:
+    """A hand-edited row missing source/role/content fails at LOAD with a
+    line-numbered message, not as a late KeyError after the N+1 ablation."""
+    bad = _write_trace(
+        tmp_path,
+        [
+            json.dumps({"kind": "turn", "prompt": "p", "endpoint": {}}),
+            # row 2 is missing 'source'
+            json.dumps({"kind": "row", "role": "observation", "content": "c"}),
+        ],
+    )
+    with pytest.raises(ValueError) as exc:
+        read_trace(bad)
+    msg = str(exc.value)
+    assert "source" in msg
+    assert ":2" in msg  # line-numbered, so the user can find the bad row
+
+
+def test_read_trace_row_invalid_source_vocabulary_fails_fast(tmp_path: Path) -> None:
+    """A row with a source not in MEMORY_SOURCES fails at load (the bulk-insert
+    path bypassed the single-row vocabulary check before this guard)."""
+    bad = _write_trace(
+        tmp_path,
+        [
+            json.dumps({"kind": "turn", "prompt": "p", "endpoint": {}}),
+            json.dumps(
+                {
+                    "kind": "row",
+                    "source": "bogus-store",
+                    "role": "observation",
+                    "content": "c",
+                }
+            ),
+        ],
+    )
+    with pytest.raises(ValueError) as exc:
+        read_trace(bad)
+    assert "bogus-store" in str(exc.value)
+
+
+def test_run_replay_missing_trace_surfaces_as_clickexception(tmp_path: Path) -> None:
+    """A missing trace file surfaces as a ClickException, never a raw traceback."""
+    with pytest.raises(click.ClickException) as exc_info:
+        ablation.run_replay(
+            trace=str(tmp_path / "missing.jsonl"),
+            ledger_path=str(tmp_path / "ledger.db"),
+            baseline_samples=3,
+            client_factory=lambda t, s, temp: StubClient(),
+        )
+    assert "not found" in str(exc_info.value.message)
+
+
+def test_run_replay_malformed_trace_surfaces_as_clickexception(tmp_path: Path) -> None:
+    """A malformed trace (no turn record) surfaces as a ClickException."""
+    bad = _write_trace(
+        tmp_path,
+        [
+            json.dumps(
+                {
+                    "kind": "row",
+                    "source": "claude-mem",
+                    "role": "observation",
+                    "content": "c",
+                }
+            )
+        ],
+    )
+    with pytest.raises(click.ClickException) as exc_info:
+        ablation.run_replay(
+            trace=str(bad),
+            ledger_path=str(tmp_path / "ledger.db"),
+            baseline_samples=3,
+            client_factory=lambda t, s, temp: StubClient(),
+        )
+    assert "turn" in str(exc_info.value.message)
+
+
+def test_run_replay_row_missing_field_fails_fast_before_endpoint_call(
+    tmp_path: Path,
+) -> None:
+    """A row missing a required field fails at trace load, BEFORE any endpoint
+    call — the client factory is never invoked, so the N+1 ablation never runs.
+
+    Regression for fix-trace-load-errors-raw-traceback: read_trace copied each
+    row verbatim with no field check, so a row missing source/role/content
+    raised a raw KeyError in insert_memory_rows AFTER the full N+1 ablation had
+    already run. read_trace now validates fields at load, failing fast.
+    """
+    bad = _write_trace(
+        tmp_path,
+        [
+            json.dumps({"kind": "turn", "prompt": "p", "endpoint": {}}),
+            # row 2 is missing 'content'
+            json.dumps({"kind": "row", "source": "claude-mem", "role": "observation"}),
+        ],
+    )
+
+    calls = {"n": 0}
+
+    def factory(trace: Trace, seed: int, temperature: float) -> StubClient:
+        calls["n"] += 1
+        return StubClient()
+
+    with pytest.raises(click.ClickException) as exc_info:
+        ablation.run_replay(
+            trace=str(bad),
+            ledger_path=str(tmp_path / "ledger.db"),
+            baseline_samples=3,
+            client_factory=factory,
+        )
+    assert "content" in str(exc_info.value.message)
+    # The client factory (and thus the N+1 ablation) was never reached.
+    assert calls["n"] == 0
+
+
+def test_run_capture_missing_trace_surfaces_as_clickexception(tmp_path: Path) -> None:
+    """The capture path surfaces a missing trace as a ClickException too
+    (load_trace -> read_trace raises ValueError -> run_capture guard)."""
+    from ledgermem import capture
+
+    with pytest.raises(click.ClickException) as exc_info:
+        capture.run_capture(
+            trace=str(tmp_path / "missing.jsonl"),
+            ledger_path=str(tmp_path / "ledger.db"),
+            source=None,
+        )
+    assert "not found" in str(exc_info.value.message)
+
+
+# ---------------------------------------------------------------------------
+# v0.6.0 — fix-token-logprob-silent-all-inert
+# ---------------------------------------------------------------------------
+
+
+class NoLogprobStubClient:
+    """Replay stub whose completions carry NO logprobs (logprobs=[]).
+
+    Regression for fix-token-logprob-silent-all-inert: an endpoint that accepts
+    logprobs=True but returns logprobs:null / omits choices[0].logprobs.content
+    (common for the non-OpenAI deployments LedgerMem targets — DeepSeek/Qwen/
+    Kimi/GLM, vLLM/proxy configs) surfaces an empty carrier.
+    token_logprob_distance([], []) returned 0.0 and classify_delta skipped the
+    degenerate branch because the baseline was ALSO empty, so every ablated row
+    read inert — a silent false-inert ledger claiming nothing mattered, with no
+    warning. ablate_turn now raises when the baseline carrier is empty for
+    token_logprob so run_replay surfaces a ClickException instead.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def complete(
+        self, messages: list[dict[str, str]], **overrides: object
+    ) -> ChatResult:
+        self.calls.append(dict(overrides))
+        return ChatResult(
+            text="To rate-limit /login:\nuse slowapi Limiter",
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            model="stub",
+            finish_reason="stop",
+            raw={},
+            logprobs=[],  # the endpoint accepted logprobs=True but returned none
+        )
+
+
+def test_ablate_turn_token_logprob_raises_when_endpoint_returns_no_logprobs() -> None:
+    """--kind token_logprob against an endpoint returning no logprobs raises,
+    instead of silently labeling every row inert.
+
+    Before the fix this produced a false-inert ledger (every row 'unchanged')
+    with no warning; the operator was never told the endpoint returned no
+    logprobs. The raise fires after the baseline samples — BEFORE the per-row
+    N+1 ablation — so the expensive ablation does not run pointlessly.
+    """
+    trace = read_trace(FIXTURE)
+    client = NoLogprobStubClient()
+    with pytest.raises(ValueError) as exc_info:
+        ablation.ablate_turn(trace, client, baseline_samples=3, kind="token_logprob")
+    msg = str(exc_info.value).lower()
+    assert "logprob" in msg
+    assert "endpoint" in msg  # actionable: points at the endpoint, not a no-op 0.0
+    # Only the 3 baseline samples ran; the 7-row N+1 ablation never started.
+    assert len(client.calls) == 3
+
+
+def test_run_replay_token_logprob_no_logprobs_surfaces_as_clickexception(
+    tmp_path: Path,
+) -> None:
+    """run_replay surfaces the no-logprobs failure as a ClickException, never a
+    raw traceback and never a silent all-inert ledger."""
+    with pytest.raises(click.ClickException) as exc_info:
+        ablation.run_replay(
+            trace=str(FIXTURE),
+            ledger_path=str(tmp_path / "ledger.db"),
+            baseline_samples=3,
+            kind="token_logprob",
+            client_factory=lambda t, s, temp: NoLogprobStubClient(),
+        )
+    assert "logprob" in str(exc_info.value.message).lower()
+
+
+# ---------------------------------------------------------------------------
+# v0.6.0 — fix-confidence-band-degenerate-at-temp-zero
+# ---------------------------------------------------------------------------
+
+
+def test_confidence_band_varies_with_margin_at_temp_zero() -> None:
+    """At temperature-0 / fixed-seed (spread == 0) confidence must vary with the
+    delta margin, not collapse to a constant 1-exp(-1) ~= 0.632 for every
+    changed row.
+
+    Regression for fix-confidence-band-degenerate-at-temp-zero: the default
+    config ships a deterministic baseline (spread == 0), and the old
+    ``scale = max(margin, 1e-6)`` collapsed to ``margin`` for any margin > 1e-6,
+    making margin/scale == 1 and confidence == 1-exp(-1) for EVERY changed row
+    regardless of whether the delta cleared the floor by 0.03 or 0.9 — defeating
+    the documented 'how far above the floor' intent. With an absolute scale of
+    1.0, confidence = 1-exp(-margin) increases monotonically with margin.
+    """
+    # spread == 0 — the deterministic baseline the advertised temp-0 replay yields.
+    floor = NoiseFloor(mean=0.0, spread=0.0, value=0.02, samples=3)
+    small_margin = classify_delta("aaaa", "aaab", floor)  # ~0.23 margin
+    large_margin = classify_delta("aaaa", "zzzz", floor)  # ~0.98 margin
+    assert small_margin.verdict == "changed"
+    assert large_margin.verdict == "changed"
+    # The load-bearing assertion: confidence varies with margin. The old code
+    # returned ~0.632 for BOTH, so this would have been equality.
+    assert large_margin.confidence > small_margin.confidence
+    # A small-margin row must read well below the degenerate 0.632 constant the
+    # old code produced regardless of margin.
+    const = 1 - math.exp(-1)
+    assert small_margin.confidence < const - 0.1
+

@@ -124,11 +124,24 @@ def run_capture(*, trace: str, ledger_path: str, source: str | None) -> int:
     Returns the new turn id. Prints a short confirmation with the row count so
     the user can immediately run ``ledgermem replay``.
     """
-    parsed = load_trace(trace, source)
+    # Surface a missing/malformed trace (file-not-found, bad JSON, no turn
+    # record, a row missing source/role/content) as a one-line ClickException,
+    # not a raw traceback — the same guard run_replay applies around
+    # read_trace. cli.main catches only ClickException/Abort.
+    try:
+        parsed = load_trace(trace, source)
+    except (ValueError, KeyError, FileNotFoundError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
     store = LedgerStore.open(ledger_path)
     try:
         turn_id = persist_trace(parsed, store)
+    except (ValueError, KeyError, FileNotFoundError) as exc:
+        # Defense in depth: a malformed row reaching the bulk insert raised a
+        # raw KeyError after the turn was already written. read_trace validates
+        # row fields at load, but keep the guard so any residual persist-layer
+        # error is a clean ClickException. The finally still closes the store.
+        raise click.ClickException(str(exc)) from exc
     finally:
         store.close()
 

@@ -122,6 +122,20 @@ def ablate_turn(
     baseline_output = base_chats[0].text
     baseline_carrier = _carrier(base_chats[0], kind)
     baseline_carriers = [_carrier(c, kind) for c in base_chats]
+    # Fail loud, not silent: an endpoint that accepts logprobs=True but returns
+    # logprobs:null / omits choices[0].logprobs.content (common for the
+    # non-OpenAI deployments LedgerMem targets — DeepSeek/Qwen/Kimi/GLM,
+    # vLLM/proxy configs) surfaces an empty carrier. token_logprob_distance([],
+    # []) returns 0.0 and classify_delta skips the degenerate branch because the
+    # baseline is ALSO empty, so EVERY ablated row would read inert — a silent
+    # false-inert ledger claiming nothing mattered, with no warning. Raise now
+    # so run_replay surfaces it as a ClickException (the operator is told the
+    # endpoint returned no logprobs) instead of producing an all-inert ledger.
+    if kind == "token_logprob" and not baseline_carriers[0]:
+        raise ValueError(
+            "the endpoint did not return logprobs; token_logprob cannot be "
+            "computed — verify the endpoint supports logprobs=True"
+        )
     floor = noise_floor(baseline_carriers, kind=kind)
 
     results: list[tuple[int, DeltaResult, str]] = []
@@ -200,7 +214,18 @@ def run_replay(
 
     Returns the persisted turn id.
     """
-    parsed = read_trace(trace)
+    # Surface a missing/malformed trace (file-not-found, bad JSON, no turn
+    # record, a row missing source/role/content — validated in read_trace) as
+    # a one-line ClickException, not a raw traceback. cli.main catches only
+    # ClickException/Abort, and the trace CLI arg is click.Path(exists=False),
+    # so without this guard the error escapes as a Python traceback. Same
+    # broken-error-path class the v0.4.0 ReplayError fix closed for endpoint
+    # failures. The guard is BEFORE the client factory so a malformed trace
+    # fails fast before any endpoint call.
+    try:
+        parsed = read_trace(trace)
+    except (ValueError, KeyError, FileNotFoundError) as exc:
+        raise click.ClickException(str(exc)) from exc
     # Defense in depth on top of the silent store-boundary strip: warn when the
     # trace endpoint carries an unused credential-shaped field (the key is read
     # from LEDGERMEM_API_KEY, never from the trace). insert_turn still strips it.
@@ -217,12 +242,14 @@ def run_replay(
             ablation_samples=ablation_samples,
             kind=kind,
         )
-    except ReplayError as exc:
+    except (ReplayError, ValueError) as exc:
         # Surface endpoint failures (transport error, non-2xx status, malformed
-        # body) as a one-line ClickException the CLI prints cleanly, instead of a
-        # raw ``ReplayError(RuntimeError)`` traceback — the broken error path the
-        # demo's mock endpoint hides. Same ClickException-surfacing pattern
-        # ``_load`` already uses. The ``finally`` below still closes the client.
+        # body) AND ablation-layer ValueErrors — notably the token_logprob
+        # guard that fires when an endpoint accepts logprobs=True but returns
+        # no logprobs (DeepSeek/Qwen/Kimi/GLM, vLLM/proxy configs) — as a
+        # one-line ClickException the CLI prints cleanly, instead of a raw
+        # traceback. Same ClickException-surfacing pattern ``_load`` already
+        # uses. The ``finally`` below still closes the client.
         raise click.ClickException(str(exc)) from exc
     finally:
         if callable(close):
@@ -267,6 +294,15 @@ def run_replay(
                 verdict=result.verdict,
                 ablated_output=ablated_output,
             )
+    except (ValueError, KeyError, FileNotFoundError) as exc:
+        # The persist block was a bare try/finally with no except, so a
+        # malformed row reaching the bulk insert (a hand-edited trace that
+        # slipped past read_trace validation) raised a raw KeyError/ValueError
+        # AFTER the full N+1 ablation had already run. read_trace now validates
+        # row fields at load, but keep the guard here as defense in depth so
+        # any residual persist-layer error is a clean ClickException, not a
+        # traceback. The finally still closes the store (no resource leak).
+        raise click.ClickException(str(exc)) from exc
     finally:
         store.close()
 
