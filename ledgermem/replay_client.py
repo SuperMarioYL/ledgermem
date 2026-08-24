@@ -228,49 +228,69 @@ class ReplayClient:
 
     @staticmethod
     def _parse(data: dict[str, Any]) -> ChatResult:
-        choices = data.get("choices")
-        if not choices:
-            raise ReplayError(f"response has no choices: {data!r}")
-        choice = choices[0]
-        message = choice.get("message") or {}
-        text = message.get("content")
-        tool_calls = list(message.get("tool_calls") or [])
-        if not text:
-            # Some endpoints return content=None OR content="" (empty string,
-            # not null) for reasoning-only / tool-call-only replies — a shape
-            # several non-OpenAI proxies / vLLM-style servers LedgerMem targets
-            # (DeepSeek/Qwen/Kimi/GLM, Claude Code/Codex proxies) emit. Treating
-            # an empty string the same as null here renders the tool_call:<name>
-            # markers into `text` whenever content is absent OR empty; otherwise
-            # `content=""` + tool_calls would leave `text` blank and
-            # tool_call_diff would return 0.0 for both runs (a false inert).
-            # When there are tool calls, render each as `tool_call:<name>` so
-            # the delta metrics (incl. tool_call_diff) still run; otherwise fall
-            # back to an empty string via "\n".join([]) so a genuinely-empty
-            # reply still reads as degenerate, not as a false inert.
-            from ledgermem.metrics import TOOL_CALL_MARKER
+        # Defense in depth: a 200 with a JSON body whose fields are null /
+        # malformed (``usage: {"prompt_tokens": null}``, ``choices: [null]``,
+        # a top-level ``null`` body — common for the non-OpenAI deployments
+        # LedgerMem targets: DeepSeek/Qwen/Kimi/GLM, vLLM/proxy configs) makes
+        # the field access below raise raw TypeError/AttributeError, which are
+        # NOT subclasses of ValueError and so escape ``run_replay``'s
+        # ``except (ReplayError, ValueError)`` as an uncaught traceback — the
+        # same broken-error-path class the v0.4.0 fix-replay-error-uncaught-
+        # traceback closed (but only for ReplayError). Wrap the parse so a
+        # malformed-but-JSON response raises a clean ReplayError (caught by
+        # run_replay and surfaced as a one-line ClickException); the explicit
+        # "no choices" guard below stays the first check and passes through
+        # unchanged (ReplayError is not in the caught tuple).
+        try:
+            choices = data.get("choices")
+            if not choices:
+                raise ReplayError(f"response has no choices: {data!r}")
+            choice = choices[0]
+            message = choice.get("message") or {}
+            text = message.get("content")
+            tool_calls = list(message.get("tool_calls") or [])
+            if not text:
+                # Some endpoints return content=None OR content="" (empty string,
+                # not null) for reasoning-only / tool-call-only replies — a shape
+                # several non-OpenAI proxies / vLLM-style servers LedgerMem targets
+                # (DeepSeek/Qwen/Kimi/GLM, Claude Code/Codex proxies) emit. Treating
+                # an empty string the same as null here renders the tool_call:<name>
+                # markers into `text` whenever content is absent OR empty; otherwise
+                # `content=""` + tool_calls would leave `text` blank and
+                # tool_call_diff would return 0.0 for both runs (a false inert).
+                # When there are tool calls, render each as `tool_call:<name>` so
+                # the delta metrics (incl. tool_call_diff) still run; otherwise fall
+                # back to an empty string via "\n".join([]) so a genuinely-empty
+                # reply still reads as degenerate, not as a false inert.
+                from ledgermem.metrics import TOOL_CALL_MARKER
 
-            rendered = []
-            for tc in tool_calls:
-                fn = tc.get("function") if isinstance(tc, dict) else None
-                name = (fn or {}).get("name") or ""
-                if name:
-                    rendered.append(f"{TOOL_CALL_MARKER}:{name}")
-            text = "\n".join(rendered)
-        # Surface per-token logprobs when the caller asked for them
-        # (logprobs=True [+ top_logprobs]); the token_logprob delta kind reads
-        # these off ChatResult instead of off `text`. Absent -> empty list.
-        logprobs_obj = choice.get("logprobs") or {}
-        logprob_content = list(logprobs_obj.get("content") or [])
-        usage = data.get("usage") or {}
-        return ChatResult(
-            text=text,
-            prompt_tokens=int(usage.get("prompt_tokens", 0)),
-            completion_tokens=int(usage.get("completion_tokens", 0)),
-            total_tokens=int(usage.get("total_tokens", 0)),
-            model=data.get("model", ""),
-            finish_reason=choice.get("finish_reason"),
-            raw=data,
-            tool_calls=tool_calls,
-            logprobs=logprob_content,
-        )
+                rendered = []
+                for tc in tool_calls:
+                    fn = tc.get("function") if isinstance(tc, dict) else None
+                    name = (fn or {}).get("name") or ""
+                    if name:
+                        rendered.append(f"{TOOL_CALL_MARKER}:{name}")
+                text = "\n".join(rendered)
+            # Surface per-token logprobs when the caller asked for them
+            # (logprobs=True [+ top_logprobs]); the token_logprob delta kind reads
+            # these off ChatResult instead of off `text`. Absent -> empty list.
+            logprobs_obj = choice.get("logprobs") or {}
+            logprob_content = list(logprobs_obj.get("content") or [])
+            usage = data.get("usage") or {}
+            return ChatResult(
+                text=text,
+                prompt_tokens=int(usage.get("prompt_tokens", 0)),
+                completion_tokens=int(usage.get("completion_tokens", 0)),
+                total_tokens=int(usage.get("total_tokens", 0)),
+                model=data.get("model", ""),
+                finish_reason=choice.get("finish_reason"),
+                raw=data,
+                tool_calls=tool_calls,
+                logprobs=logprob_content,
+            )
+        except (TypeError, AttributeError, KeyError, ValueError) as exc:
+            raise ReplayError(
+                f"malformed replay response — could not parse a null/missing "
+                f"usage, choices, or body field ({exc.__class__.__name__}: {exc}); "
+                f"response={data!r}"
+            ) from exc

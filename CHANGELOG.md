@@ -10,6 +10,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Native adapters for further stores (claude-mem is native as of v0.4.0).
 - Hosted team tier: shared-store dead-row cost dashboard + a CI "proof-of-use" gate.
 
+## [0.7.0] - 2026-08-25
+
+One correctness fix on the replay error-surfacing lane: a malformed-but-JSON
+replay response (null `usage` token values, a `null` choice element, or a
+top-level `null` body — common for the non-OpenAI deployments LedgerMem targets)
+now surfaces as a clean `ClickException`, not a raw traceback.
+
+### Fixed
+- **raw traceback on a malformed-but-JSON replay response
+  (`fix-replay-parse-malformed-response-traceback`).** `ReplayClient._parse`
+  had no error boundary, so a 200 body with a null `usage` field
+  (`{"prompt_tokens": null}` — the key is present, so the default is NOT used)
+  raised `int(None) -> TypeError`, a `null` choice element
+  (`choices: [null]`) raised `AttributeError`, and a top-level `null` body
+  raised `AttributeError` — none of which are subclasses of `ValueError`, so
+  `run_replay`'s `except (ReplayError, ValueError)` let them escape as a raw
+  Python traceback (the same broken-error-path class the v0.4.0
+  `fix-replay-error-uncaught-traceback` closed, but only for `ReplayError`).
+  `_parse` now wraps the response-field access in a
+  `try/except (TypeError, AttributeError, KeyError, ValueError)` that re-raises
+  as `ReplayError` with the response snippet, so any malformed-but-JSON
+  response surfaces as the same one-line `ClickException` the v0.4.0 fix already
+  produces for transport/4xx/5xx failures; the existing "no choices" `ReplayError`
+  guard stays the first check and the happy-path parsing semantics are unchanged.
+
 ## [0.6.0] - 2026-08-21
 
 Three correctness fixes on the trace/metrics error-surfacing lane plus regression

@@ -1148,3 +1148,149 @@ def test_confidence_band_varies_with_margin_at_temp_zero() -> None:
     const = 1 - math.exp(-1)
     assert small_margin.confidence < const - 0.1
 
+
+# ---------------------------------------------------------------------------
+# v0.7.0 — fix-replay-parse-malformed-response-traceback
+# ---------------------------------------------------------------------------
+
+
+def _malformed_response(kind: str) -> dict | None:
+    """Build a 200 body that is valid JSON but malformed for ``_parse``.
+
+    Mirrors the wire shape of non-OpenAI deployments LedgerMem targets
+    (DeepSeek/Qwen/Kimi/GLM, vLLM/proxy configs): a 200 whose ``usage`` carries
+    NULL field values (key present, value null), a ``null`` choice element, or a
+    top-level ``null`` body.
+    """
+    choice = {"message": {"content": "hi"}, "finish_reason": "stop"}
+    if kind == "null_usage":
+        return {
+            "choices": [choice],
+            "usage": {
+                "prompt_tokens": None,
+                "completion_tokens": None,
+                "total_tokens": None,
+            },
+        }
+    if kind == "null_choice":
+        return {"choices": [None], "usage": {}}
+    if kind == "null_body":
+        return None
+    raise ValueError(f"unknown malformed-response kind: {kind}")
+
+
+def test_parse_raises_replay_error_for_null_usage_tokens() -> None:
+    """A 200 body whose ``usage`` has null token values (key present, value
+    null — common for DeepSeek/Qwen/Kimi/GLM, vLLM/proxy configs) must raise a
+    clean ReplayError, not escape as a raw ``int(None) -> TypeError``.
+
+    Regression for fix-replay-parse-malformed-response-traceback: ``_parse``
+    had no error boundary, so ``usage.get("prompt_tokens", 0)`` returned
+    ``None`` (the key is present, so the default is NOT used) and ``int(None)``
+    raised TypeError — which is NOT a subclass of ValueError, so
+    ``run_replay``'s ``except (ReplayError, ValueError)`` let it escape as a raw
+    traceback. ``_parse`` now wraps the field access so a malformed-but-JSON
+    response raises ReplayError (caught by run_replay as a one-line
+    ClickException).
+    """
+    from ledgermem.replay_client import ReplayClient
+
+    with pytest.raises(ReplayError) as exc_info:
+        ReplayClient._parse(_malformed_response("null_usage"))
+    # A useful, parse-failure-naming message — not a raw TypeError traceback.
+    assert "malformed" in str(exc_info.value).lower()
+
+
+def test_parse_raises_replay_error_for_null_choice_element() -> None:
+    """A 200 body whose ``choices`` is ``[null]`` (a null choice element) must
+    raise a clean ReplayError, not escape as a raw
+    ``None.get("message") -> AttributeError``.
+
+    Regression for fix-replay-parse-malformed-response-traceback: ``_parse``
+    had no error boundary, so ``choices[0]`` was ``None`` and
+    ``choice.get("message")`` raised AttributeError — not a subclass of
+    ValueError, so ``run_replay``'s ``except (ReplayError, ValueError)`` let it
+    escape as a raw traceback.
+    """
+    from ledgermem.replay_client import ReplayClient
+
+    with pytest.raises(ReplayError) as exc_info:
+        ReplayClient._parse(_malformed_response("null_choice"))
+    assert "malformed" in str(exc_info.value).lower()
+
+
+def test_parse_raises_replay_error_for_null_body() -> None:
+    """A 200 body that is itself ``null`` must raise a clean ReplayError, not
+    escape as a raw ``None.get("choices") -> AttributeError``.
+
+    Regression for fix-replay-parse-malformed-response-traceback: ``_parse``
+    had no error boundary, so a top-level ``null`` body raised AttributeError on
+    the very first ``data.get("choices")`` access — before the "no choices"
+    guard — and escaped ``run_replay``'s ``except (ReplayError, ValueError)``
+    as a raw traceback.
+    """
+    from ledgermem.replay_client import ReplayClient
+
+    with pytest.raises(ReplayError) as exc_info:
+        ReplayClient._parse(_malformed_response("null_body"))
+    assert "malformed" in str(exc_info.value).lower()
+
+
+class _MalformedResponseClient:
+    """A replay client whose ``complete()`` runs the real ``_parse`` on a
+    malformed-but-JSON response, so the end-to-end ``run_replay`` path proves
+    the new ``_parse`` ReplayError is caught and surfaced as a ClickException
+    (not a raw traceback), with the ``finally`` client close preserved.
+
+    Mirrors the v0.4.0 ``_ReplayErrorClient`` pattern, but instead of raising
+    ReplayError directly it exercises the real ``ReplayClient._parse`` boundary
+    on a malformed response — the exact production tail ``complete()`` ends
+    with (``return self._parse(data)``).
+    """
+
+    def __init__(self, response: dict | None) -> None:
+        self._response = response
+        self.closed = False
+
+    def complete(
+        self, messages: list[dict[str, str]], **overrides: object
+    ) -> ChatResult:
+        from ledgermem.replay_client import ReplayClient
+
+        return ReplayClient._parse(self._response)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_run_replay_surfaces_malformed_response_as_clickexception(
+    tmp_path: Path,
+) -> None:
+    """A malformed-but-JSON replay response surfaces as a clean ClickException
+    via the ``_parse`` boundary, never a raw TypeError/AttributeError traceback,
+    and the ``finally`` block still closes the client.
+
+    Regression for fix-replay-parse-malformed-response-traceback: before the
+    fix, ``_parse`` raised raw TypeError/AttributeError on a malformed
+    response, which are NOT subclasses of ValueError and so escaped
+    ``run_replay``'s ``except (ReplayError, ValueError)`` as an uncaught
+    traceback — the same broken-error-path class the v0.4.0
+    fix-replay-error-uncaught-traceback closed (but only for ReplayError).
+    With the ``_parse`` error boundary the malformed response raises
+    ReplayError, which ``run_replay`` catches and re-raises as a one-line
+    ClickException.
+    """
+    client = _MalformedResponseClient(_malformed_response("null_usage"))
+    with pytest.raises(click.ClickException) as exc_info:
+        ablation.run_replay(
+            trace=str(FIXTURE),
+            ledger_path=str(tmp_path / "ledger.db"),
+            baseline_samples=3,
+            client_factory=lambda t, s, temp: client,
+        )
+    # A one-line parse-failure message, not a Python traceback. The raw
+    # TypeError/AttributeError must NOT escape to the CLI.
+    assert "malformed" in str(exc_info.value.message).lower()
+    # The finally block still closed the client (no resource leak on failure).
+    assert client.closed is True
+
