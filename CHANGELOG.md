@@ -10,6 +10,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Native adapters for further stores (claude-mem is native as of v0.4.0).
 - Hosted team tier: shared-store dead-row cost dashboard + a CI "proof-of-use" gate.
 
+## [0.8.0] - 2026-09-04
+
+One version-drift fix: the marketing site's `web/site.json` `content_version`
+still read `v0.6.0` on the shipped v0.7.0 tag — the site was never refreshed
+when v0.6.0 or v0.7.0 shipped (`generated_at` predated the v0.6.0 ship date),
+so the one surface a visitor-facing version stamp lives on drifted a minor
+behind every other version surface (VERSION / `__version__` / pyproject.toml /
+`ledgermem --version` / this changelog head). A lockstep version-consistency
+test now pins all six surfaces together so the drift cannot recur silently.
+
+### Fixed
+- **stale `web/site.json` `content_version` drifting a minor behind the
+  shipped tag (`fix-site-content-version-drift`).** `web/site.json` shipped
+  `content_version: "v0.6.0"` on the v0.7.0 tag while every other surface read
+  `0.7.0`; the site's `generated_at` (2026-08-20) predated even the v0.6.0
+  ship date, confirming the site was never refreshed across two minor bumps.
+  `content_version` is bumped to `v0.8.0` alongside the v0.8.0 minor bump of
+  VERSION / `__init__.__version__` / `pyproject.toml` / the CHANGELOG head,
+  and a new single-source-of-truth lockstep test
+  (`tests/test_version_lockstep.py`) asserts VERSION == `__version__` ==
+  `pyproject.toml` project.version == `ledgermem --version` output ==
+  `web/site.json` `content_version` (v prefix stripped) == CHANGELOG head
+  entry. The test fails on the shipped v0.7.0 tag (site read v0.6.0) and passes
+  after the bump, proving the drift was real and pinning it closed.
+
 ## [0.7.0] - 2026-08-25
 
 One correctness fix on the replay error-surfacing lane: a malformed-but-JSON
