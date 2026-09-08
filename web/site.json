@@ -232,5 +232,6 @@
   ],
   "footer": {
     "tag": "0.8.0 · Python 3.12+ · Apache-2.0"
-  }
+  },
+  "content_version": "v0.8.0"
 }
