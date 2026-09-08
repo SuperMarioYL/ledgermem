@@ -1,126 +1,236 @@
 {
-  "schema": 1,
-  "name": "ledgermem",
+  "schema": 3,
+  "name": "LedgerMem",
   "github": "https://github.com/SuperMarioYL/ledgermem",
   "host": "ledgermem.lei6393.com",
+  "palette": "auto",
   "lang": {
     "primary": "zh",
     "toggle": true
   },
-  "accent": [
-    "#10b981",
-    "#059669",
-    "#34d399"
-  ],
-  "content_version": "v0.8.0",
-  "generated_at": "2026-09-04T02:20:00Z",
+  "meta": {
+    "visual_profile": "neon-particle",
+    "content_version": "0.8.0",
+    "demo_source": "docs/demo-results.json"
+  },
   "hero": {
     "eyebrow": {
-      "zh": "智能体记忆 · 检索归因 · 一轮证伪",
-      "en": "Agent memory · Retrieval attribution · One-turn falsifier"
+      "zh": "捕获记忆行与问题，逐行留出后重放，并用带噪声参考的输出差异记录影响。",
+      "en": "Capture memory rows and a question, replay with one row removed at a time and record output differences against a noise baseline."
     },
     "headline": {
-      "zh": "你存的记忆，\n到底有没有被用上？",
-      "en": "Did the memory you stored\nactually change the action?"
+      "zh": "检查检索到的记忆如何影响重放结果。",
+      "en": "Inspect memory influence in replay."
     },
     "sub": {
-      "zh": "用留一法重放，逐轮证明哪些记忆行真正改变了动作，剩下的就是可以放心裁掉的死重。",
-      "en": "Leave-one-out replay proves which stored rows actually moved the output — the rest is dead weight you can safely prune."
+      "zh": "捕获记忆行与问题，逐行留出后重放，并用带噪声参考的输出差异记录影响。",
+      "en": "Capture memory rows and a question, replay with one row removed at a time and record output differences against a noise baseline."
     },
-    "command": "ledgermem replay ./turn.jsonl --seed 42 --temp 0",
+    "href": "#quickstart",
     "cta": {
-      "zh": "查看 GitHub",
-      "en": "View on GitHub"
+      "zh": "运行示例",
+      "en": "Run the example"
     },
     "ctaGithub": {
-      "zh": "Star 项目",
-      "en": "Star the repo"
-    },
-    "scroll": {
-      "zh": "看看怎么证",
-      "en": "See how it proves it"
+      "zh": "查看源码",
+      "en": "View source"
     }
+  },
+  "scene": {
+    "kind": "neon-graph",
+    "caption": {
+      "zh": "图示展示组件关系；实际输出见下方示例。",
+      "en": "An illustrative component scene; recorded output appears below."
+    },
+    "fallback": "/assets/presentation/scene-dark.svg",
+    "fallbackLight": "/assets/presentation/scene-light.svg"
   },
   "advantages": [
     {
       "title": {
-        "zh": "一眼看清：哪些记忆是死重",
-        "en": "See at a glance which memories are dead weight"
+        "zh": "保留一轮输入",
+        "en": "Keep the turn input"
       },
       "body": {
-        "zh": "重放一轮，直接告诉你「12 条检索记忆里有 9 条对这轮毫无影响」——这就是你会截图发出去的那句话。切到概率镜头，连那些没翻转答案、却悄悄动了逐 token 置信度的软影响行也一并抓出。",
-        "en": "One replay tells you '9 of your 12 retrieved memory rows never mattered on this turn' — the line you screenshot and share. Switch to the logprob lens and it also catches the soft-influence rows — the ones that nudged per-token confidence without ever flipping the answer."
-      },
-      "chips": [
-        "› 留一法逐行消融",
-        "› 噪声地板置信带",
-        "› 行为 / 概率双镜头（--kind）"
-      ]
+        "zh": "问题与被检索行一起保存。",
+        "en": "Preserve the question and retrieved rows together."
+      }
     },
     {
       "title": {
-        "zh": "按影响力排好的记忆账本",
-        "en": "A memory ledger sorted by impact"
+        "zh": "考虑重放噪声",
+        "en": "Account for replay noise"
       },
       "body": {
-        "zh": "每条记忆按影响力从高到低排列，死重暗淡标红，该裁的行一目了然——不用再翻相似度猜谁有用。",
-        "en": "Every row is ranked by influence, inert ones dimmed as prune candidates — no more guessing by similarity."
-      },
-      "chips": [
-        "› 终端账本界面",
-        "› 一条命令列出可裁行"
-      ]
+        "zh": "基线采样为输出差异提供参照。",
+        "en": "Baseline samples contextualize output differences."
+      }
     },
     {
       "title": {
-        "zh": "接你已经在用的记忆层",
-        "en": "Plugs into the memory layer you already use"
+        "zh": "查看具体记录",
+        "en": "Inspect individual records"
       },
       "body": {
-        "zh": "重放打任意 OpenAI 兼容端点——你用哪款编码智能体、哪个模型后端都能接，它只做归因，不做检索。",
-        "en": "Replay hits any OpenAI-compatible endpoint — works with whichever coding agent and model backend you run. It attributes, it never retrieves."
-      },
-      "chips": [
-        "› 固定种子 · 零温度",
-        "› 不绑定任一模型"
-      ]
-    },
-    {
-      "title": {
-        "zh": "只报告，绝不擅自动你的库",
-        "en": "Reports only — never touches your store"
-      },
-      "body": {
-        "zh": "列出可以安全删除的行号，删不删由你决定。它从头到尾不回写你的记忆库。",
-        "en": "It lists the row ids you could safely drop — you decide whether to cut. It never writes back into your store."
-      },
-      "chips": [
-        "› --dry-run",
-        "› 你的库你做主"
-      ]
+        "zh": "SQLite 与 TUI 保留逐行结果。",
+        "en": "SQLite and TUI retain per-row outcomes."
+      }
     }
   ],
-  "scene": {
-    "kind": "mesh"
+  "story": {
+    "intro": {
+      "title": {
+        "zh": "解决什么问题",
+        "en": "The task it solves"
+      },
+      "body": {
+        "zh": "记忆被检索不等于它影响了这次输出。LedgerMem 保留一轮的输入和记忆行，再比较基线与留一重放，让你检查哪些变化值得继续追踪。结论只针对指定问题、记忆集合、端点与指标，不能直接推导某条记忆在未来都没有用。",
+        "en": "A retrieved memory is not necessarily influential on a particular output. LedgerMem retains a turn’s inputs and memory rows, then compares baselines with leave-one-out replays to reveal changes worth investigating. Conclusions apply to the selected question, memory set, endpoint and metric, not every future use of a memory."
+      }
+    },
+    "sections": [
+      {
+        "title": {
+          "zh": "从输入到结果",
+          "en": "From input to result"
+        },
+        "body": {
+          "zh": "读取自带的 claude-mem 导出并比较完整写在脚本中的合成输出。它验证适配器和距离判定，没有实际重放或模型因果归因。",
+          "en": "Read the shipped claude-mem export and compare synthetic outputs written completely in the script. This exercises the adapter and distance classifications, without actual replay or model causal attribution."
+        },
+        "image": {
+          "light": "/assets/presentation/process-light.svg",
+          "dark": "/assets/presentation/process-dark.svg",
+          "alt": {
+            "zh": "读取自带的 claude-mem 导出并比较完整写在脚本中的合成输出。它验证适配器和距离判定，没有实际重放或模型因果归因。",
+            "en": "Read the shipped claude-mem export and compare synthetic outputs written completely in the script. This exercises the adapter and distance classifications, without actual replay or model causal attribution."
+          }
+        }
+      },
+      {
+        "title": {
+          "zh": "工作原理",
+          "en": "How it works"
+        },
+        "body": {
+          "zh": "adapter 将 JSONL、claude-mem 或 mem0 导出归一化成 Trace。ablation 多次运行基线估计噪声，再逐行留出；metrics 支持文本与工具调用等距离，store 保存轮次、记忆和影响记录，Textual TUI 用于查看，prune 只报告候选。",
+          "en": "Adapters normalize JSONL, claude-mem and mem0 exports into Trace. ablation samples the baseline to estimate noise and removes rows individually. metrics computes text and tool-call distances; store persists turns, rows and influences. A Textual TUI displays records and prune reports candidates."
+        },
+        "image": {
+          "light": "/assets/presentation/architecture-light.svg",
+          "dark": "/assets/presentation/architecture-dark.svg",
+          "alt": {
+            "zh": "adapter 将 JSONL、claude-mem 或 mem0 导出归一化成 Trace。ablation 多次运行基线估计噪声，再逐行留出；metrics 支持文本与工具调用等距离，store 保存轮次、记忆和影响记录，Textual TUI 用于查看，prune 只报告候选。",
+            "en": "Adapters normalize JSONL, claude-mem and mem0 exports into Trace. ablation samples the baseline to estimate noise and removes rows individually. metrics computes text and tool-call distances; store persists turns, rows and influences. A Textual TUI displays records and prune reports candidates."
+          }
+        }
+      },
+      {
+        "title": {
+          "zh": "能力与接入",
+          "en": "Capabilities and integration"
+        },
+        "body": {
+          "zh": "本项目处在记忆存储与模型调用之间的分析层：不替代原始记忆库，不自动为所有 Agent 捕获输入。原生适配器已实现，实际 replay 需要端点；离线示例只演示归一化和度量。",
+          "en": "This is an analysis layer between memory storage and model calls. It does not replace the memory store or automatically capture every agent. Native adapters are implemented. Actual replay needs an endpoint; the offline example demonstrates normalization and metrics."
+        },
+        "image": {
+          "light": "/assets/presentation/integrations-light.svg",
+          "dark": "/assets/presentation/integrations-dark.svg",
+          "alt": {
+            "zh": "本项目处在记忆存储与模型调用之间的分析层：不替代原始记忆库，不自动为所有 Agent 捕获输入。原生适配器已实现，实际 replay 需要端点；离线示例只演示归一化和度量。",
+            "en": "This is an analysis layer between memory storage and model calls. It does not replace the memory store or automatically capture every agent. Native adapters are implemented. Actual replay needs an endpoint; the offline example demonstrates normalization and metrics."
+          }
+        }
+      }
+    ],
+    "details": [
+      {
+        "title": {
+          "zh": "使用方式",
+          "en": "Usage"
+        },
+        "body": {
+          "zh": "本项目处在记忆存储与模型调用之间的分析层：不替代原始记忆库，不自动为所有 Agent 捕获输入。原生适配器已实现，实际 replay 需要端点；离线示例只演示归一化和度量。",
+          "en": "This is an analysis layer between memory storage and model calls. It does not replace the memory store or automatically capture every agent. Native adapters are implemented. Actual replay needs an endpoint; the offline example demonstrates normalization and metrics."
+        }
+      },
+      {
+        "title": {
+          "zh": "配置",
+          "en": "Configuration"
+        },
+        "body": {
+          "zh": "`LEDGERMEM_BASE_URL`、`LEDGERMEM_API_KEY`、`LEDGERMEM_MODEL` 设置端点。`--seed=42` 与 `--temp=0` 请求稳定采样但不保证服务确定性。`--kind` 可选 edit_distance、token_set_jaccard、tool_call_diff、token_logprob；最后一种需要服务返回 logprobs，缺失时会报错。原生导出的旁车 `<export>.turn.json` 可提供问题与端点描述，不应存放密钥。",
+          "en": "`LEDGERMEM_BASE_URL`, `LEDGERMEM_API_KEY` and `LEDGERMEM_MODEL` configure the endpoint. `--seed=42` and `--temp=0` request stable sampling without guaranteeing determinism. `--kind` accepts edit_distance, token_set_jaccard, tool_call_diff and token_logprob; the last requires returned logprobs and fails when absent. A native export’s `<export>.turn.json` sidecar supplies the question and endpoint metadata, never a key."
+        }
+      }
+    ]
   },
-  "cta": {
-    "headline": {
-      "zh": "把黑盒记忆变成可信账本",
-      "en": "Turn a black-box memory store into a trusted ledger"
+  "demo": {
+    "title": {
+      "zh": "实际运行结果",
+      "en": "Actual demo output"
     },
-    "sub": {
-      "zh": "开源 · Apache-2.0 · 一条命令在本地跑起来。",
-      "en": "Open source · Apache-2.0 · runs locally in one command."
+    "note": {
+      "zh": "读取自带的 claude-mem 导出并比较完整写在脚本中的合成输出。它验证适配器和距离判定，没有实际重放或模型因果归因。",
+      "en": "Read the shipped claude-mem export and compare synthetic outputs written completely in the script. This exercises the adapter and distance classifications, without actual replay or model causal attribution."
     },
-    "button": {
-      "zh": "查看 GitHub",
-      "en": "View on GitHub"
+    "source": "https://github.com/SuperMarioYL/ledgermem/blob/main/docs/demo-results.json",
+    "steps": [
+      {
+        "label": {
+          "zh": "归一化与判定",
+          "en": "Normalize and classify"
+        },
+        "body": {
+          "zh": "相同文本、端口变化与空输出经过同一组指标函数。",
+          "en": "Identical text, a changed port and empty output pass through the same metric functions."
+        },
+        "command": ".venv/bin/python examples/presentation-demo.py",
+        "output": "{\n  \"normalized_memory_rows\": 4,\n  \"noise_floor\": {\n    \"mean\": 0.0,\n    \"spread\": 0.0,\n    \"value\": 0.02,\n    \"samples\": 3\n  },\n  \"synthetic_comparisons\": {\n    \"same_output\": {\n      \"delta_score\": 0.0,\n      \"verdict\": \"unchanged\",\n      \"confidence\": 0.0,\n      \"floor\": 0.02,\n      \"kind\": \"edit_distance\"\n    },\n    \"different_port\": {\n      \"delta_score\": 0.14285714285714285,\n      \"verdict\": \"changed\",\n      \"confidence\": 0.11561000503528496,\n      \"floor\": 0.02,\n      \"kind\": \"edit_distance\"\n    },\n    \"empty_output\": {\n      \"delta_score\": 1.0,\n      \"verdict\": \"degenerate\",\n      \"confidence\": 0.0,\n      \"floor\": 0.02,\n      \"kind\": \"edit_distance\"\n    }\n  }\n}\n",
+        "image": "/assets/presentation/demo-0-light.svg",
+        "imageDark": "/assets/presentation/demo-0-dark.svg"
+      }
+    ]
+  },
+  "quickstart": {
+    "title": {
+      "zh": "从完整输入开始",
+      "en": "Start with complete input"
+    },
+    "body": {
+      "zh": "需要 Python 3.12+ 与 uv。下方无需密钥；实际重放会按基线次数加每行消融次数调用配置的服务。",
+      "en": "Requires Python 3.12+ and uv. The example needs no key. Actual replay calls the configured service for baseline samples plus per-row ablation samples."
+    },
+    "steps": [
+      {
+        "title": {
+          "zh": "安装",
+          "en": "Install"
+        },
+        "code": "git clone https://github.com/SuperMarioYL/ledgermem.git\ncd ledgermem\nuv venv --python 3.12\nuv pip install --python .venv/bin/python -e ."
+      },
+      {
+        "title": {
+          "zh": "运行自带示例",
+          "en": "Run the supplied example"
+        },
+        "code": ".venv/bin/python examples/presentation-demo.py"
+      }
+    ]
+  },
+  "limitations": [
+    {
+      "zh": "指标中的 changed/inert 只描述给定重放条件，不证明普遍因果关系或安全可删除。",
+      "en": "Changed/inert labels describe selected replay conditions, not universal causality or safe deletion."
+    },
+    {
+      "zh": "现有 GIF 使用 mock endpoint；其中输出不能作为真实模型实验结果。",
+      "en": "The existing GIF uses a mock endpoint; its output is not a real-model experiment."
     }
-  },
+  ],
   "footer": {
-    "tag": {
-      "zh": "为智能体记忆做检索归因",
-      "en": "Retrieval attribution for agent memory"
-    }
+    "tag": "0.8.0 · Python 3.12+ · Apache-2.0"
   }
 }

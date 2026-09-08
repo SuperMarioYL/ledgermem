@@ -1,0 +1,78 @@
+{
+  "name": "LedgerMem",
+  "tagline": "Inspect memory influence in replay.",
+  "architecture": {
+    "title": "LedgerMem / data flow",
+    "nodes": [
+      {
+        "title": "Trace and adapters",
+        "detail": "Question / retrieved rows"
+      },
+      {
+        "title": "Replay ablation",
+        "detail": "Baselines / leave-one-out"
+      },
+      {
+        "title": "Metrics",
+        "detail": "Delta / noise classification"
+      },
+      {
+        "title": "SQLite and TUI",
+        "detail": "Per-turn influence ledger"
+      }
+    ],
+    "edges": [
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        2,
+        3
+      ]
+    ]
+  },
+  "process": {
+    "title": "LedgerMem / example workflow",
+    "steps": [
+      {
+        "title": "Normalize export",
+        "detail": "Native claude-mem adapter"
+      },
+      {
+        "title": "Set explicit outputs",
+        "detail": "Same / different / empty"
+      },
+      {
+        "title": "Classify differences",
+        "detail": "Production metric functions"
+      }
+    ],
+    "result": "Synthetic output pairs exercise unchanged, changed and degenerate classifications."
+  },
+  "integrations": {
+    "title": "LedgerMem / supported routes",
+    "items": [
+      {
+        "title": "JSONL trace",
+        "detail": "One turn and ordered memory rows"
+      },
+      {
+        "title": "claude-mem / mem0",
+        "detail": "Native export normalization"
+      },
+      {
+        "title": "OpenAI-compatible API",
+        "detail": "Configured replay endpoint"
+      },
+      {
+        "title": "SQLite / Textual",
+        "detail": "Persistent ledger and viewer"
+      }
+    ]
+  }
+}

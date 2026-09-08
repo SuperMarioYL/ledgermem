@@ -1,0 +1,38 @@
+{
+  "mode": "auto",
+  "id": "56e6a8-6adae7-acf6bb-92e6e5ba98ad",
+  "identity": "https://github.com/supermarioyl/ledgermem",
+  "primary": "#56e6a8",
+  "secondary": "#6adae7",
+  "highlight": "#acf6bb",
+  "dark": {
+    "bg": "#050c10",
+    "panel": "#0c171b",
+    "code": "#0a1719",
+    "ink": "#eefdf1",
+    "muted": "#95b9b8",
+    "line": "#173c31",
+    "primary": "#56e6a8",
+    "secondary": "#6adae7",
+    "highlight": "#acf6bb",
+    "accent": "#56e6a8",
+    "buttonStart": "#328561",
+    "buttonEnd": "#3e8088",
+    "buttonText": "#ffffff"
+  },
+  "light": {
+    "bg": "#f9fefc",
+    "panel": "#f7fefb",
+    "code": "#f3fdf9",
+    "ink": "#132a27",
+    "muted": "#557a7a",
+    "line": "#cbf7e4",
+    "primary": "#31825f",
+    "secondary": "#3d7d85",
+    "highlight": "#577c5f",
+    "accent": "#31825f",
+    "buttonStart": "#328561",
+    "buttonEnd": "#3e8088",
+    "buttonText": "#ffffff"
+  }
+}

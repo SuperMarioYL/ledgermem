@@ -1,0 +1,21 @@
+{
+  "version": "0.8.0",
+  "scope": "Native claude-mem export normalization and metric classification of explicit synthetic text outputs. No replay endpoint, live agent or causal memory attribution.",
+  "inputs": [
+    {
+      "path": "examples/presentation-demo.py",
+      "sha256": "39d78fc87f8cdaa646ce67d6c04e2b4e36cd9f4df9a4f4aaa3f56cc814f8b6df"
+    },
+    {
+      "path": "tests/fixtures/sample_claude_mem_export.json",
+      "sha256": "2f26505968a54fec9e06bb142ab249b02be7399afc94a1cb19ec2e5627b2ea4a"
+    }
+  ],
+  "steps": [
+    {
+      "command": ".venv/bin/python examples/presentation-demo.py",
+      "output": "{\n  \"normalized_memory_rows\": 4,\n  \"noise_floor\": {\n    \"mean\": 0.0,\n    \"spread\": 0.0,\n    \"value\": 0.02,\n    \"samples\": 3\n  },\n  \"synthetic_comparisons\": {\n    \"same_output\": {\n      \"delta_score\": 0.0,\n      \"verdict\": \"unchanged\",\n      \"confidence\": 0.0,\n      \"floor\": 0.02,\n      \"kind\": \"edit_distance\"\n    },\n    \"different_port\": {\n      \"delta_score\": 0.14285714285714285,\n      \"verdict\": \"changed\",\n      \"confidence\": 0.11561000503528496,\n      \"floor\": 0.02,\n      \"kind\": \"edit_distance\"\n    },\n    \"empty_output\": {\n      \"delta_score\": 1.0,\n      \"verdict\": \"degenerate\",\n      \"confidence\": 0.0,\n      \"floor\": 0.02,\n      \"kind\": \"edit_distance\"\n    }\n  }\n}\n",
+      "exit_code": 0
+    }
+  ]
+}
