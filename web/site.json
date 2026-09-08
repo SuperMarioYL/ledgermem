@@ -104,6 +104,10 @@
           "alt": {
             "zh": "读取自带的 claude-mem 导出并比较完整写在脚本中的合成输出。它验证适配器和距离判定，没有实际重放或模型因果归因。",
             "en": "Read the shipped claude-mem export and compare synthetic outputs written completely in the script. This exercises the adapter and distance classifications, without actual replay or model causal attribution."
+          },
+          "mobile": {
+            "light": "/assets/presentation/process-mobile-light.svg",
+            "dark": "/assets/presentation/process-mobile-dark.svg"
           }
         }
       },
@@ -122,6 +126,10 @@
           "alt": {
             "zh": "adapter 将 JSONL、claude-mem 或 mem0 导出归一化成 Trace。ablation 多次运行基线估计噪声，再逐行留出；metrics 支持文本与工具调用等距离，store 保存轮次、记忆和影响记录，Textual TUI 用于查看，prune 只报告候选。",
             "en": "Adapters normalize JSONL, claude-mem and mem0 exports into Trace. ablation samples the baseline to estimate noise and removes rows individually. metrics computes text and tool-call distances; store persists turns, rows and influences. A Textual TUI displays records and prune reports candidates."
+          },
+          "mobile": {
+            "light": "/assets/presentation/architecture-mobile-light.svg",
+            "dark": "/assets/presentation/architecture-mobile-dark.svg"
           }
         }
       },
@@ -140,6 +148,10 @@
           "alt": {
             "zh": "本项目处在记忆存储与模型调用之间的分析层：不替代原始记忆库，不自动为所有 Agent 捕获输入。原生适配器已实现，实际 replay 需要端点；离线示例只演示归一化和度量。",
             "en": "This is an analysis layer between memory storage and model calls. It does not replace the memory store or automatically capture every agent. Native adapters are implemented. Actual replay needs an endpoint; the offline example demonstrates normalization and metrics."
+          },
+          "mobile": {
+            "light": "/assets/presentation/integrations-mobile-light.svg",
+            "dark": "/assets/presentation/integrations-mobile-dark.svg"
           }
         }
       }
