@@ -1,5 +1,5 @@
 {
-  "version": "0.8.0",
+  "version": "0.9.0",
   "scope": "Native claude-mem export normalization and metric classification of explicit synthetic text outputs. No replay endpoint, live agent or causal memory attribution.",
   "inputs": [
     {

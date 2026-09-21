@@ -206,3 +206,67 @@ def test_claude_mem_adapter_is_a_canonical_native_module() -> None:
     assert ReexportedAdapter is CanonicalAdapter
     # The registry hands out the canonical class.
     assert isinstance(get_adapter("claude-mem"), CanonicalAdapter)
+
+
+# ---------------------------------------------------------------------------
+# v0.9.0 — fix-trace-jsonl-non-object-line / fix-capture-sidecar-non-object-json
+# ---------------------------------------------------------------------------
+
+
+def test_read_trace_rejects_non_object_record_lines(tmp_path: Path) -> None:
+    """A valid-JSON, non-object line is a ValueError, not an AttributeError.
+
+    Regression for fix-trace-jsonl-non-object-line: read_trace called
+    obj.get("kind") on every parsed line, so a line like "[1, 2, 3]" (valid
+    JSON, wrong shape) raised AttributeError — outside run_replay's caught
+    tuple — and escaped cli.main as a raw traceback instead of the documented
+    malformed-trace ValueError.
+    """
+    import pytest
+
+    for payload in ('[1, 2, 3]\n', '"just a string"\n', "42\n", "null\n"):
+        path = tmp_path / "trace.jsonl"
+        path.write_text(payload, encoding="utf-8")
+        with pytest.raises(ValueError, match="must be a JSON object"):
+            read_trace(path)
+
+
+def test_read_trace_rejects_non_object_endpoint(tmp_path: Path) -> None:
+    """A turn record whose endpoint is not an object is a clean ValueError.
+
+    Regression for fix-trace-jsonl-non-object-line: a non-object endpoint
+    later crashed warn_endpoint_credentials (endpoint.get) with an
+    AttributeError. It must be rejected at load time.
+    """
+    import pytest
+
+    path = tmp_path / "trace.jsonl"
+    path.write_text(
+        '{"kind": "turn", "prompt": "hi", "endpoint": [1, 2]}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="'endpoint' must be a JSON object"):
+        read_trace(path)
+
+
+def test_capture_sidecar_non_object_json_is_valueerror(tmp_path: Path) -> None:
+    """A non-object <trace>.turn.json sidecar is a ValueError, not AttributeError.
+
+    Regression for fix-capture-sidecar-non-object-json: load_trace parsed the
+    sidecar and called meta.get directly, so a sidecar like "[1, 2, 3]"
+    crashed capture past run_capture's error guard as a raw AttributeError.
+    """
+    import pytest
+
+    from ledgermem import capture
+
+    export = tmp_path / "export.json"
+    export.write_text(
+        '{"observations": [{"id": 1, "text": "some observed fact"}]}',
+        encoding="utf-8",
+    )
+    sidecar = tmp_path / "export.json.turn.json"
+    sidecar.write_text("[1, 2, 3]\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="turn descriptor must be a JSON object"):
+        capture.load_trace(str(export), "claude-mem")

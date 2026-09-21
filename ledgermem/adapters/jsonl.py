@@ -237,6 +237,15 @@ def read_trace(path: str | Path) -> Trace:
             obj = json.loads(line)
         except ValueError as exc:
             raise ValueError(f"{path}:{lineno}: invalid JSON: {exc}") from exc
+        # A line can be valid JSON yet not an object ("[1, 2]", '"str"', "3").
+        # Without this check obj.get below raises AttributeError — not a
+        # ValueError — so it escapes run_replay/run_capture's caught tuple as a
+        # raw traceback instead of the documented malformed-trace error.
+        if not isinstance(obj, dict):
+            raise ValueError(
+                f"{path}:{lineno}: record must be a JSON object, "
+                f"got {type(obj).__name__}"
+            )
         kind = obj.get("kind")
         if kind == "turn":
             if turn_obj is not None:
@@ -255,10 +264,17 @@ def read_trace(path: str | Path) -> Trace:
     if turn_obj is None:
         raise ValueError(f"{path}: no 'turn' record found")
 
+    endpoint = turn_obj.get("endpoint") or {}
+    if not isinstance(endpoint, dict):
+        # Same malformed-shape contract as the per-line records: a non-object
+        # endpoint would later crash warn_endpoint_credentials / the client
+        # factory with an AttributeError instead of this documented error.
+        raise ValueError(f"{path}: turn record 'endpoint' must be a JSON object")
+
     return Trace(
         prompt=turn_obj.get("prompt", ""),
         rows=rows,
-        endpoint=turn_obj.get("endpoint") or {},
+        endpoint=endpoint,
         turn_key=turn_obj.get("turn_key"),
         baseline_output=turn_obj.get("baseline_output", "") or "",
     )

@@ -7,7 +7,7 @@ Commands:
               persist per-row influence to the ledger; prints the shock number.
     ledger    Open the Textual per-turn memory-influence ledger UI.
     prune     List the inert memory row ids that could be dropped from the store
-              (``--dry-run`` only in v0.1 — LedgerMem reports, the human prunes).
+              (``--dry-run`` only — LedgerMem reports, the human prunes).
 
 Stage A ships the CLI skeleton and the fully-functional core infra
 (``store`` / ``replay_client`` / ``metrics`` / ``adapters.base``). The milestone
@@ -168,7 +168,7 @@ def ledger(ledger_path: str, turn_id: int | None) -> None:
 @click.option("--turn", "turn_id", type=int, default=None,
               help="Turn id to inspect (defaults to the most recent turn).")
 @click.option("--dry-run/--no-dry-run", default=True, show_default=True,
-              help="v0.1 only supports --dry-run: it reports inert rows, it never writes back.")
+              help="Dry-run only: LedgerMem reports inert rows, it never writes back.")
 def prune(ledger_path: str, turn_id: int | None, dry_run: bool) -> None:
     """List the inert memory row ids a dev could safely drop from the store."""
     module = _load("ablation", "prune")

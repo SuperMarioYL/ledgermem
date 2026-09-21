@@ -10,6 +10,54 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Native adapters for further stores (claude-mem is native as of v0.4.0).
 - Hosted team tier: shared-store dead-row cost dashboard + a CI "proof-of-use" gate.
 
+## [0.9.0] - 2026-09-22
+
+Four correctness/copy fixes on the trace-load and prune reporting lanes, plus
+one dependency hygiene change — all found by a post-ship source audit of the
+v0.8.0 tag (no open issues, no feature requests; a fix-led minor).
+
+### Fixed
+- **raw AttributeError on a non-object JSON line in a trace
+  (`fix-trace-jsonl-non-object-line`).** `read_trace` called `obj.get("kind")`
+  on every parsed JSONL line without checking the parsed value is a JSON
+  object, so a line like `[1, 2, 3]` or `"just a string"` (valid JSON, wrong
+  shape) raised `AttributeError` — not in `run_replay`'s caught tuple
+  (`except (ValueError, KeyError, FileNotFoundError)`) — and escaped
+  `cli.main` as a raw traceback, breaking `read_trace`'s documented "raises
+  `ValueError` on a malformed trace" contract. The same shape bug existed for
+  a turn record whose `endpoint` was not an object (`warn_endpoint_credentials`
+  calls `endpoint.get`). Both records are now type-checked at load with a
+  line-numbered `ValueError`.
+- **raw AttributeError on a non-object `<trace>.turn.json` sidecar
+  (`fix-capture-sidecar-non-object-json`).** `capture.load_trace` parsed the
+  sibling sidecar and immediately called `meta.get("prompt", "")`, so a
+  sidecar whose top-level JSON is an array or scalar crashed `ledgermem
+  capture` past `run_capture`'s error guard. The sidecar is now validated to
+  be a JSON object, with a `ValueError` naming the path.
+- **false "every retrieved row moved the output" prune report for a
+  nonexistent or never-replayed turn (`fix-prune-nonexistent-turn-false-report`).**
+  `ledgermem prune --turn <id>` resolved the id without checking the turn
+  exists, and `inert_rows` returns `[]` for an unknown id — so a typo'd turn id
+  exited 0 with "no inert rows — every retrieved row moved the output (or is
+  unresolved)", a false causal claim about a turn that does not exist (and a
+  misleading one for a captured-but-never-replayed turn). Prune now errors
+  clearly on a missing turn (exit 1) and reports "not replayed yet" for a turn
+  with no ablation results, instead of asserting unproven causality.
+- **stale v0.1-era CLI copy (`fix-stale-version-copy`).** The `prune`
+  `--dry-run` help text and refusal message still said "v0.1", describing a
+  three-minor-old state of the product; the copy now states the current
+  behavior (the constraint itself is unchanged). The README's stale claims
+  (adapters "planned for v0.2", shipped delta kinds listed as unchecked
+  roadmap) were already rewritten by the main-branch docs refresh that v0.9.0
+  rebases onto.
+
+### Removed
+- **the unused `pyyaml` runtime dependency
+  (`fix-remove-unused-pyyaml-dep`).** `pyproject.toml` declared
+  `pyyaml>=6.0,<7.0` but no module in the package, tests, or docs imports it;
+  every install paid for an unused package.
+
+
 ## [0.8.0] - 2026-09-04
 
 One version-drift fix: the marketing site's `web/site.json` `content_version`

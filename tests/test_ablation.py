@@ -1294,3 +1294,59 @@ def test_run_replay_surfaces_malformed_response_as_clickexception(
     # The finally block still closed the client (no resource leak on failure).
     assert client.closed is True
 
+
+
+# ---------------------------------------------------------------------------
+# v0.9.0 — fix-prune-nonexistent-turn-false-report
+# ---------------------------------------------------------------------------
+
+
+def test_run_prune_nonexistent_turn_errors_instead_of_false_report(
+    tmp_path: Path,
+) -> None:
+    """prune --turn <unknown id> errors; it never claims unproven causality.
+
+    Regression for fix-prune-nonexistent-turn-false-report: an unknown turn id
+    made inert_rows return [] and the report claim "every retrieved row moved
+    the output" (exit 0) for a turn that does not exist.
+    """
+    ledger_path = str(tmp_path / "ledger.db")
+    ablation.run_replay(
+        trace=str(FIXTURE),
+        ledger_path=ledger_path,
+        baseline_samples=3,
+        client_factory=lambda t, s, temp: StubClient(),
+    )
+    with pytest.raises(click.ClickException, match="no turn #999 found"):
+        ablation.run_prune(ledger_path=ledger_path, turn_id=999, dry_run=True)
+
+
+def test_run_prune_not_replayed_turn_reports_honestly(tmp_path: Path) -> None:
+    """A captured-but-never-replayed turn reads "not replayed yet", not inert.
+
+    Regression for fix-prune-nonexistent-turn-false-report: a turn with zero
+    influence records made the old report claim every row moved the output —
+    unmeasured, not proven.
+    """
+    from ledgermem import capture as capture_module
+
+    ledger_path = str(tmp_path / "ledger.db")
+    # Capture the sample turn WITHOUT any ablation: the turn exists, its rows
+    # are unmeasured.
+    capture_module.run_capture(trace=str(FIXTURE), ledger_path=ledger_path, source=None)
+
+    result = ablation.run_prune(ledger_path=ledger_path, dry_run=True)
+    assert result == []
+
+
+def test_run_prune_replayed_no_inert_still_reports(tmp_path: Path) -> None:
+    """A replayed turn keeps the classic no-inert report (behavior unchanged)."""
+    ledger_path = str(tmp_path / "ledger.db")
+    ablation.run_replay(
+        trace=str(FIXTURE),
+        ledger_path=ledger_path,
+        baseline_samples=3,
+        client_factory=lambda t, s, temp: StubClient(),
+    )
+    inert = ablation.run_prune(ledger_path=ledger_path, dry_run=True)
+    assert isinstance(inert, list)

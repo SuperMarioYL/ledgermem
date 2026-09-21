@@ -73,7 +73,8 @@ def load_trace(trace_path: str, source: str | None) -> Trace:
     * ``source is None`` → *trace_path* is a LedgerMem trace JSONL.
     * ``source in {"claude-mem", "mem0"}`` → *trace_path* is that store's native
       export; its rows are normalized via the adapter, and the prompt/endpoint
-      come from an optional sibling ``<trace_path>.turn.json``.
+      come from an optional sibling ``<trace_path>.turn.json`` (a JSON object;
+      anything else raises ``ValueError``).
     """
     if source is None:
         return read_trace(trace_path)
@@ -89,6 +90,14 @@ def load_trace(trace_path: str, source: str | None) -> Trace:
     turn_key: str | None = None
     if sidecar.exists():
         meta = json.loads(sidecar.read_text(encoding="utf-8"))
+        # A sidecar can be valid JSON yet not an object ("[1, 2]"); without
+        # this guard meta.get below raises AttributeError, which is not in
+        # run_capture's caught tuple and escapes as a raw traceback.
+        if not isinstance(meta, dict):
+            raise ValueError(
+                f"{sidecar}: turn descriptor must be a JSON object, "
+                f"got {type(meta).__name__}"
+            )
         prompt = meta.get("prompt", "")
         endpoint = meta.get("endpoint") or endpoint
         turn_key = meta.get("turn_key")

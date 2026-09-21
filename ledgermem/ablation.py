@@ -12,7 +12,7 @@
 4. prints the **shock number** — "N of M retrieved rows never mattered".
 
 ``run_prune`` surfaces the inert (``verdict == unchanged``) rows for a turn.
-v0.1 only reports (``--dry-run``); LedgerMem never writes back into the store.
+It only reports (``--dry-run``); LedgerMem never writes back into the store.
 
 The replay client is injected (``client_factory``) so the whole ablation is
 testable offline with a deterministic stub — no network required.
@@ -355,12 +355,12 @@ def run_prune(
 ) -> list[MemoryRowRecord]:
     """List the inert memory row ids a dev could safely drop from the store.
 
-    CLI entry point for ``ledgermem prune``. v0.1 supports ``--dry-run`` only
+    CLI entry point for ``ledgermem prune``. Supports ``--dry-run`` only
     (report, never write back). Returns the inert :class:`MemoryRowRecord` list.
     """
     if not dry_run:
         raise click.ClickException(
-            "ledgermem prune only supports --dry-run in v0.1: it reports the "
+            "ledgermem prune only supports --dry-run: it reports the "
             "inert rows for you to remove in your own store; it never writes back."
         )
 
@@ -371,6 +371,29 @@ def run_prune(
             raise click.ClickException(
                 f"no turns found in {ledger_path}; run `ledgermem replay` first."
             )
+        if store.get_turn(resolved) is None:
+            # An explicit --turn that does not exist must be an error, not an
+            # empty report: inert_rows returns [] for an unknown id and the
+            # report below would falsely claim "every retrieved row moved the
+            # output" for a turn that has no rows at all.
+            raise click.ClickException(f"no turn #{resolved} found in {ledger_path}.")
+        if not store.get_influence(resolved):
+            # The turn exists but was never ablated (or captured no rows).
+            # The report's "every retrieved row moved the output" claim would
+            # be unmeasured rather than proven — say so instead.
+            rows = store.get_memory_rows(resolved)
+            if not rows:
+                click.echo(
+                    f"Turn #{resolved}: no retrieved memory rows and no "
+                    f"ablation results — nothing to prune."
+                )
+            else:
+                click.echo(
+                    f"Turn #{resolved}: not replayed yet — {len(rows)} retrieved "
+                    f"row{'s' if len(rows) != 1 else ''} with no ablation "
+                    f"results; run `ledgermem replay` first."
+                )
+            return []
         inert = store.inert_rows(resolved)
         _print_prune_report(resolved, inert)
         return inert
