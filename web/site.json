@@ -173,8 +173,8 @@
           "en": "Configuration"
         },
         "body": {
-          "zh": "`LEDGERMEM_BASE_URL`、`LEDGERMEM_API_KEY`、`LEDGERMEM_MODEL` 设置端点。`--seed=42` 与 `--temp=0` 请求稳定采样但不保证服务确定性。`--kind` 可选 edit_distance、token_set_jaccard、tool_call_diff、token_logprob；最后一种需要服务返回 logprobs，缺失时会报错。原生导出的旁车 `<export>.turn.json` 可提供问题与端点描述，不应存放密钥。",
-          "en": "`LEDGERMEM_BASE_URL`, `LEDGERMEM_API_KEY` and `LEDGERMEM_MODEL` configure the endpoint. `--seed=42` and `--temp=0` request stable sampling without guaranteeing determinism. `--kind` accepts edit_distance, token_set_jaccard, tool_call_diff and token_logprob; the last requires returned logprobs and fails when absent. A native export’s `<export>.turn.json` sidecar supplies the question and endpoint metadata, never a key."
+          "zh": "`LEDGERMEM_BASE_URL`、`LEDGERMEM_API_KEY`、`LEDGERMEM_MODEL` 设置端点。`--seed=42` 与 `--temp=0` 请求稳定采样但不保证服务确定性。`--kind` 可选 edit_distance、token_set_jaccard、tool_call_diff、token_logprob；最后一种需要服务返回 logprobs，缺失时会报错。原生导出的旁车 `<export>.turn.json` 可提供问题与端点描述，不应存放密钥。v0.9.0 起，trace 或旁车里非对象的 JSON 记录会在重放前以一行明确错误拒绝，prune 对不存在的轮次报错、对未重放的轮次如实提示。",
+          "en": "`LEDGERMEM_BASE_URL`, `LEDGERMEM_API_KEY` and `LEDGERMEM_MODEL` configure the endpoint. `--seed=42` and `--temp=0` request stable sampling without guaranteeing determinism. `--kind` accepts edit_distance, token_set_jaccard, tool_call_diff and token_logprob; the last requires returned logprobs and fails when absent. A native export’s `<export>.turn.json` sidecar supplies the question and endpoint metadata, never a key. As of v0.9.0, a non-object JSON record in a trace or sidecar is rejected before any replay with a one-line error, and prune reports a missing turn as an error and an un-replayed turn honestly."
         }
       }
     ]
