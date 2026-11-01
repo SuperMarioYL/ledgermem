@@ -1350,3 +1350,164 @@ def test_run_prune_replayed_no_inert_still_reports(tmp_path: Path) -> None:
     )
     inert = ablation.run_prune(ledger_path=ledger_path, dry_run=True)
     assert isinstance(inert, list)
+
+
+# ---------------------------------------------------------------------------
+# v0.10.0 — fix-trace-field-type-raw-traceback
+# ---------------------------------------------------------------------------
+
+
+def _trace_with_bad_prompt(tmp_path: Path) -> Path:
+    path = tmp_path / "bad.jsonl"
+    path.write_text(
+        json.dumps({"kind": "turn", "prompt": {"nested": "object"}})
+        + "\n"
+        + json.dumps(
+            {"kind": "row", "source": "claude-mem", "role": "observation", "content": "c"}
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_run_replay_non_string_turn_field_is_clickexception(tmp_path: Path) -> None:
+    """A dict prompt surfaces as a ClickException before any endpoint call.
+
+    Regression for fix-trace-field-type-raw-traceback: the same trace used to
+    reach the SQLite binder after the full N+1 ablation and escape as a raw
+    ``sqlite3.ProgrammingError``/``IntegrityError`` traceback.
+    """
+    calls = {"n": 0}
+
+    def factory(trace: Trace, seed: int, temperature: float) -> StubClient:
+        calls["n"] += 1
+        return StubClient()
+
+    with pytest.raises(click.ClickException, match="'prompt' must be a string"):
+        ablation.run_replay(
+            trace=str(_trace_with_bad_prompt(tmp_path)),
+            ledger_path=str(tmp_path / "ledger.db"),
+            baseline_samples=3,
+            client_factory=factory,
+        )
+    assert calls["n"] == 0
+
+
+def test_run_capture_non_string_turn_field_is_clickexception(tmp_path: Path) -> None:
+    """The capture path surfaces the same ValueError as a one-line error."""
+    from ledgermem import capture
+
+    with pytest.raises(click.ClickException, match="'prompt' must be a string"):
+        capture.run_capture(
+            trace=str(_trace_with_bad_prompt(tmp_path)),
+            ledger_path=str(tmp_path / "ledger.db"),
+            source=None,
+        )
+
+
+# ---------------------------------------------------------------------------
+# v0.10.0 — fix-replay-native-export-source
+# ---------------------------------------------------------------------------
+
+
+def _native_export_with_sidecar(tmp_path: Path) -> Path:
+    """Copy the shipped claude-mem export and add its turn-descriptor sidecar."""
+    export = tmp_path / "export.json"
+    export.write_bytes(
+        (Path(__file__).parent / "fixtures" / "sample_claude_mem_export.json").read_bytes()
+    )
+    Path(f"{export}.turn.json").write_text(
+        json.dumps(
+            {
+                "prompt": "In api/server.py, add a rate limiter to the /login endpoint.",
+                "endpoint": {
+                    "base_url": "https://api.openai.com/v1",
+                    "model": "gpt-4o-mini",
+                    "seed": 42,
+                    "temperature": 0.0,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return export
+
+
+def test_run_replay_accepts_native_export_with_source(tmp_path: Path) -> None:
+    """`replay --source claude-mem` replays a native export via capture's loader.
+
+    Regression for fix-replay-native-export-source: replay only read LedgerMem
+    trace JSONL, so the `next: ledgermem replay <export>` command that capture
+    printed for a native export always failed with "invalid JSON".
+    """
+    export = _native_export_with_sidecar(tmp_path)
+    ledger_path = str(tmp_path / "ledger.db")
+
+    turn_id = ablation.run_replay(
+        trace=str(export),
+        source="claude-mem",
+        ledger_path=ledger_path,
+        baseline_samples=3,
+        client_factory=lambda t, s, temp: StubClient(),
+    )
+
+    store = LedgerStore.open(ledger_path)
+    try:
+        turn = store.get_turn(turn_id)
+        # The sidecar's prompt + endpoint drove the replay and were persisted.
+        assert turn.prompt.startswith("In api/server.py")
+        assert turn.endpoint_config["model"] == "gpt-4o-mini"
+        # All four normalized rows (2 observations + summary + prompt) ablated.
+        assert len(store.get_memory_rows(turn_id)) == 4
+        assert len(store.get_influence(turn_id)) == 4
+    finally:
+        store.close()
+
+
+def test_run_replay_warns_on_empty_prompt(tmp_path: Path, capsys) -> None:
+    """A native export without its sidecar still replays, but warns.
+
+    The ablation would otherwise print an authoritative-looking shock number
+    for a baseline that answered an empty question.
+    """
+    export = tmp_path / "export.json"
+    export.write_bytes(
+        (Path(__file__).parent / "fixtures" / "sample_claude_mem_export.json").read_bytes()
+    )
+    ablation.run_replay(
+        trace=str(export),
+        source="claude-mem",
+        ledger_path=str(tmp_path / "ledger.db"),
+        baseline_samples=3,
+        client_factory=lambda t, s, temp: StubClient(),
+    )
+    assert "empty prompt" in capsys.readouterr().err
+
+
+def test_replay_cli_threads_source(monkeypatch, tmp_path: Path) -> None:
+    """The replay CLI forwards --source to run_replay (default stays None)."""
+    from click.testing import CliRunner
+
+    from ledgermem import cli
+
+    captured: dict = {}
+
+    def fake_run_replay(**kwargs: object) -> int:
+        captured.update(kwargs)
+        return 1
+
+    monkeypatch.setattr(ablation, "run_replay", fake_run_replay)
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "replay",
+            "export.json",
+            "--source",
+            "claude-mem",
+            "--ledger",
+            str(tmp_path / "x.db"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert captured["source"] == "claude-mem"

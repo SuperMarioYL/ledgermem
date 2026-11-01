@@ -270,3 +270,109 @@ def test_capture_sidecar_non_object_json_is_valueerror(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="turn descriptor must be a JSON object"):
         capture.load_trace(str(export), "claude-mem")
+
+
+# ---------------------------------------------------------------------------
+# v0.10.0 — fix-trace-field-type-raw-traceback
+# ---------------------------------------------------------------------------
+
+
+def _one_line_trace(tmp_path: Path, turn: dict, row: dict | None = None) -> Path:
+    import json
+
+    lines = [json.dumps({"kind": "turn", **turn})]
+    if row is not None:
+        lines.append(json.dumps({"kind": "row", **row}))
+    path = tmp_path / "trace.jsonl"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_read_trace_rejects_non_string_prompt(tmp_path: Path) -> None:
+    """A turn `prompt` that is an object is a line-numbered ValueError.
+
+    Regression for fix-trace-field-type-raw-traceback: read_trace accepted any
+    JSON value, and a dict prompt reached the SQLite NOT NULL/binder as a
+    sqlite3 error after the trace was otherwise accepted — past capture's and
+    replay's caught tuple, i.e. a raw traceback.
+    """
+    import pytest
+
+    path = _one_line_trace(tmp_path, {"prompt": {"nested": "object"}})
+    with pytest.raises(ValueError, match=r":1: turn record 'prompt' must be a string"):
+        read_trace(path)
+
+
+def test_read_trace_rejects_list_turn_key(tmp_path: Path) -> None:
+    """A `turn_key` that is a list is a clean ValueError, not a bind error."""
+    import pytest
+
+    path = _one_line_trace(tmp_path, {"prompt": "p", "turn_key": ["list-key"]})
+    with pytest.raises(
+        ValueError, match=r"turn record 'turn_key' must be a string or null"
+    ):
+        read_trace(path)
+
+
+def test_read_trace_rejects_non_string_baseline_output(tmp_path: Path) -> None:
+    """A truthy non-string `baseline_output` is a clean ValueError."""
+    import pytest
+
+    path = _one_line_trace(tmp_path, {"prompt": "p", "baseline_output": {"a": 1}})
+    with pytest.raises(
+        ValueError, match=r"turn record 'baseline_output' must be a string"
+    ):
+        read_trace(path)
+
+
+def test_read_trace_rejects_non_string_row_content(tmp_path: Path) -> None:
+    """A row whose `content` is an object is a line-numbered ValueError."""
+    import pytest
+
+    path = _one_line_trace(
+        tmp_path,
+        {"prompt": "p"},
+        {"source": "claude-mem", "role": "observation", "content": {"nested": 1}},
+    )
+    with pytest.raises(ValueError, match=r":2: row record 'content' must be a string"):
+        read_trace(path)
+
+
+def test_read_trace_rejects_list_external_id(tmp_path: Path) -> None:
+    """A row `external_id` that cannot bind to SQLite is rejected at load."""
+    import pytest
+
+    path = _one_line_trace(
+        tmp_path,
+        {"prompt": "p"},
+        {
+            "source": "claude-mem",
+            "role": "observation",
+            "content": "c",
+            "external_id": ["not", "scalar"],
+        },
+    )
+    with pytest.raises(
+        ValueError, match=r"row record 'external_id' must be a string, integer, or null"
+    ):
+        read_trace(path)
+
+
+def test_read_trace_still_accepts_integer_external_id(tmp_path: Path) -> None:
+    """An integer native id keeps working (adapters coerce ints to strings).
+
+    Guards the new type check against over-strictness: a hand-written trace may
+    carry the store's integer id directly, which SQLite binds fine.
+    """
+    path = _one_line_trace(
+        tmp_path,
+        {"prompt": "p"},
+        {
+            "source": "claude-mem",
+            "role": "observation",
+            "content": "c",
+            "external_id": 101,
+        },
+    )
+    trace = read_trace(path)
+    assert trace.rows[0]["external_id"] == 101

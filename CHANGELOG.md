@@ -10,6 +10,50 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Native adapters for further stores (claude-mem is native as of v0.4.0).
 - Hosted team tier: shared-store dead-row cost dashboard + a CI "proof-of-use" gate.
 
+## [0.10.0] - 2026-11-02
+
+Four correctness fixes and one test-coverage fix on the CLI reporting and
+trace-load lanes, all found by a post-ship source audit of the v0.9.0 tag (no
+open issues, no feature requests; a fix-led minor). The theme: a command must
+not report success for work it did not do, and the capture→replay handoff must
+actually run.
+
+### Fixed
+- **`ledgermem ledger` swallowed its failure exit code
+  (`fix-ledger-exit-code-swallowed`).** The command discarded
+  `run_ledger`'s documented `1` (missing ledger, no turns, unknown turn, no
+  rows), and `main()` returned 0 unconditionally, so a script checking status
+  saw success while the error went to stderr. `ledger` now returns the code,
+  `main()` propagates it, and an explicit `--turn` that does not exist reports
+  "no turn #N found" (exit 1) instead of claiming the turn has no rows — the
+  same false-report class as the v0.9.0 `prune` fix.
+- **raw `sqlite3.ProgrammingError` on non-string trace fields
+  (`fix-trace-field-type-raw-traceback`).** `read_trace` validated field
+  presence and vocabulary but not types, so a turn `prompt`/`turn_key` or a row
+  `content` that was an object/list reached the SQLite binder and raised
+  `sqlite3.ProgrammingError` — outside capture's and replay's caught tuples —
+  as a raw traceback. Those fields are now type-checked at load with a
+  line-numbered `ValueError` (integer `external_id`s still accepted).
+- **the piped ledger's prune hint omitted `--ledger`
+  (`fix-tui-prune-hint-missing-ledger`).** `render_text` printed
+  `ledgermem prune --turn N --dry-run`, which falls back to `./ledger.db`; for
+  any ledger stored elsewhere it inspected the wrong database. The hint now
+  carries the real path, matching the replay report's hint.
+- **the capture→replay handoff failed for native exports
+  (`fix-replay-native-export-source`).** `capture --source claude-mem` printed
+  `next: ledgermem replay <export>`, but `replay` only read LedgerMem trace
+  JSONL, so that command always failed with "invalid JSON". `replay` now takes
+  the same `--source` choice and loads through `capture.load_trace`; capture's
+  printed next step includes `--source`, and a native export with no sidecar
+  warns that its empty prompt makes the shock number meaningless.
+
+### Quality
+- **version-lockstep test covered six of eleven surfaces
+  (`quality-version-lockstep-all-surfaces`).** The site's second version field
+  (`meta.content_version`), the footer tag, both README banners, and
+  `docs/demo-results.json` could drift while the suite stayed green. The
+  lockstep test now pins every shipped surface.
+
 ## [0.9.0] - 2026-09-22
 
 Four correctness/copy fixes on the trace-load and prune reporting lanes, plus

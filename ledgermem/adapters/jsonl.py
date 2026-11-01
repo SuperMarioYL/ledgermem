@@ -198,12 +198,30 @@ def _validate_row_fields(row: dict[str, Any], path: Path, lineno: int) -> None:
     :data:`MEMORY_ROLES`) keeps the bulk-insert path consistent with the
     single-row :meth:`LedgerStore.insert_memory_row` check, which the bulk path
     otherwise bypasses.
+
+    Field *types* are validated too: ``content`` must be a string and
+    ``external_id`` a string, integer or null. A dict/list in either slot is
+    accepted by the JSON parser but rejected by the SQLite binder
+    (``sqlite3.ProgrammingError``), which is not in capture's or replay's caught
+    tuple and would escape as a raw traceback. ``read_trace``'s documented
+    contract is a ``ValueError`` for a malformed trace.
     """
     for field in ("source", "role", "content"):
         if field not in row:
             raise ValueError(
                 f"{path}:{lineno}: row record missing required field {field!r}"
             )
+    if not isinstance(row["content"], str):
+        raise ValueError(
+            f"{path}:{lineno}: row record 'content' must be a string, "
+            f"got {type(row['content']).__name__}"
+        )
+    external_id = row.get("external_id")
+    if external_id is not None and not isinstance(external_id, (str, int)):
+        raise ValueError(
+            f"{path}:{lineno}: row record 'external_id' must be a string, "
+            f"integer, or null, got {type(external_id).__name__}"
+        )
     if row["source"] not in MEMORY_SOURCES:
         raise ValueError(
             f"{path}:{lineno}: unknown memory source {row['source']!r}; "
@@ -213,6 +231,36 @@ def _validate_row_fields(row: dict[str, Any], path: Path, lineno: int) -> None:
         raise ValueError(
             f"{path}:{lineno}: unknown memory role {row['role']!r}; "
             f"expected one of {MEMORY_ROLES}"
+        )
+
+
+def _validate_turn_fields(turn: dict[str, Any], path: Path, lineno: int) -> None:
+    """Reject a turn record whose scalar fields are not the documented types.
+
+    ``prompt`` and ``baseline_output`` are bound into ``turn.prompt`` (NOT NULL)
+    and ``turn.output``, and ``turn_key`` into the UNIQUE identity column. A
+    null prompt fails the NOT NULL constraint and a list/dict fails the SQLite
+    binder — both raise ``sqlite3`` errors that are not in capture's or
+    replay's caught tuple, so they escape as raw tracebacks after the trace was
+    otherwise accepted. Type-checking here keeps the documented
+    "``ValueError`` on a malformed trace" contract and the line number points
+    at the offending record.
+    """
+    if not isinstance(turn.get("prompt", ""), str):
+        raise ValueError(
+            f"{path}:{lineno}: turn record 'prompt' must be a string, "
+            f"got {type(turn.get('prompt')).__name__}"
+        )
+    if not isinstance(turn.get("baseline_output", "") or "", str):
+        raise ValueError(
+            f"{path}:{lineno}: turn record 'baseline_output' must be a string, "
+            f"got {type(turn.get('baseline_output')).__name__}"
+        )
+    turn_key = turn.get("turn_key")
+    if turn_key is not None and not isinstance(turn_key, str):
+        raise ValueError(
+            f"{path}:{lineno}: turn record 'turn_key' must be a string or null, "
+            f"got {type(turn_key).__name__}"
         )
 
 
@@ -250,6 +298,7 @@ def read_trace(path: str | Path) -> Trace:
         if kind == "turn":
             if turn_obj is not None:
                 raise ValueError(f"{path}: more than one 'turn' record")
+            _validate_turn_fields(obj, path, lineno)
             turn_obj = obj
         elif kind == "row":
             row = {k: v for k, v in obj.items() if k != "kind"}

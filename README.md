@@ -9,7 +9,7 @@
 
 **捕获记忆行与问题，逐行留出后重放，并用带噪声参考的输出差异记录影响。**
 
-`v0.9.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
+`v0.10.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
 
 [Website](https://ledgermem.lei6393.com) · [Demo record](docs/demo-results.json)
 
@@ -57,7 +57,7 @@ uv pip install --python .venv/bin/python -e .
 .venv/bin/ledgermem capture tests/fixtures/sample_claude_mem_export.json --source claude-mem --ledger demo.db
 .venv/bin/ledgermem ledger --ledger demo.db
 ```
-实际 replay 接受一份 JSONL：一条 `kind=turn` 含 prompt，随后 `kind=row` 含 source、role、content。命令形状为 `ledgermem replay turn.jsonl --ledger run.db --baseline-samples 3 --ablation-samples 2`；`prune --ledger run.db --turn 1 --dry-run` 只列候选，不删除来源存储。
+实际 replay 接受一份 JSONL：一条 `kind=turn` 含 prompt，随后 `kind=row` 含 source、role、content。命令形状为 `ledgermem replay turn.jsonl --ledger run.db --baseline-samples 3 --ablation-samples 2`；也可以直接 `ledgermem replay <export> --source claude-mem|mem0`，复用 capture 的归一化加载（问题与端点来自旁车 `<export>.turn.json`）。`prune --ledger run.db --turn 1 --dry-run` 只列候选，不删除来源存储。
 
 ## 实际 Demo
 

@@ -24,8 +24,8 @@ from typing import Any, Callable, Protocol, Sequence
 
 import click
 
-from ledgermem.adapters.jsonl import Trace, read_trace
-from ledgermem.capture import warn_endpoint_credentials
+from ledgermem.adapters.jsonl import Trace
+from ledgermem.capture import load_trace, warn_endpoint_credentials
 from ledgermem.metrics import (
     VERDICT_CHANGED,
     VERDICT_DEGENERATE,
@@ -198,6 +198,7 @@ def run_replay(
     *,
     trace: str,
     ledger_path: str,
+    source: str | None = None,
     seed: int = 42,
     temperature: float = 0.0,
     baseline_samples: int = 3,
@@ -212,6 +213,13 @@ def run_replay(
     production it defaults to a real :class:`ReplayClient` over the trace's
     configured OpenAI-compatible endpoint.
 
+    ``source`` selects the input shape with the same loader ``capture`` uses:
+    omitted -> a LedgerMem trace JSONL; ``claude-mem`` / ``mem0`` -> that store's
+    native export (rows normalized by the adapter, prompt/endpoint read from the
+    optional sibling ``<trace>.turn.json``). Both shapes therefore reach the
+    ablation by one path, so the ``capture`` -> ``replay`` handoff works for a
+    native export too.
+
     Returns the persisted turn id.
     """
     # Surface a missing/malformed trace (file-not-found, bad JSON, no turn
@@ -223,13 +231,24 @@ def run_replay(
     # failures. The guard is BEFORE the client factory so a malformed trace
     # fails fast before any endpoint call.
     try:
-        parsed = read_trace(trace)
+        parsed = load_trace(trace, source)
     except (ValueError, KeyError, FileNotFoundError) as exc:
         raise click.ClickException(str(exc)) from exc
     # Defense in depth on top of the silent store-boundary strip: warn when the
     # trace endpoint carries an unused credential-shaped field (the key is read
     # from LEDGERMEM_API_KEY, never from the trace). insert_turn still strips it.
     warn_endpoint_credentials(parsed.endpoint)
+    if not parsed.prompt.strip():
+        # A native export without its <export>.turn.json sidecar (or a trace
+        # with a blank prompt) still replays, but the baseline answers an empty
+        # question — say so rather than printing an authoritative-looking shock
+        # number. capture emits the same warning on the way in.
+        click.echo(
+            "warning: this turn has an empty prompt; the ablated outputs "
+            "compare an empty question, so the shock number is not meaningful "
+            "until the trace's prompt is set.",
+            err=True,
+        )
     factory = client_factory or _default_client_factory
 
     client = factory(parsed, seed, temperature)

@@ -110,6 +110,12 @@ def capture(trace: str, ledger_path: str, source: str | None) -> None:
 
 @cli.command()
 @click.argument("trace", type=click.Path(dir_okay=False))
+@click.option(
+    "--source",
+    type=click.Choice(["claude-mem", "mem0"]),
+    default=None,
+    help="Native store the trace file was exported from (same loader as capture).",
+)
 @click.option("--ledger", "ledger_path", default=DEFAULT_LEDGER_PATH, show_default=True,
               help="SQLite ledger file to write influence results into.")
 @click.option("--seed", type=int, default=42, show_default=True,
@@ -131,6 +137,7 @@ def capture(trace: str, ledger_path: str, source: str | None) -> None:
 )
 def replay(
     trace: str,
+    source: str | None,
     ledger_path: str,
     seed: int,
     temperature: float,
@@ -142,6 +149,7 @@ def replay(
     module = _load("ablation", "replay")
     module.run_replay(
         trace=trace,
+        source=source,
         ledger_path=ledger_path,
         seed=seed,
         temperature=temperature,
@@ -156,10 +164,15 @@ def replay(
               help="SQLite ledger file to read.")
 @click.option("--turn", "turn_id", type=int, default=None,
               help="Turn id to open (defaults to the most recent turn).")
-def ledger(ledger_path: str, turn_id: int | None) -> None:
+def ledger(ledger_path: str, turn_id: int | None) -> int:
     """Open the Textual per-turn memory-influence ledger UI."""
     module = _load("tui", "ledger")
-    module.run_ledger(ledger_path=ledger_path, turn_id=turn_id)
+    # Click discards a callback's return value when the command is invoked
+    # normally, but ``main`` runs the group with ``standalone_mode=False`` and
+    # returns ``cli.main``'s result, which IS this callback's value. Returning
+    # it is what turns run_ledger's documented 1 ("no ledger / no turns / no
+    # rows") into a real process exit status instead of a silent success.
+    return module.run_ledger(ledger_path=ledger_path, turn_id=turn_id)
 
 
 @cli.command()
@@ -178,14 +191,18 @@ def prune(ledger_path: str, turn_id: int | None, dry_run: bool) -> None:
 def main(argv: list[str] | None = None) -> int:
     """Console-script entry point (``ledgermem = ledgermem.cli:main``)."""
     try:
-        cli.main(args=argv, standalone_mode=False)
+        # With ``standalone_mode=False`` click returns the invoked command's
+        # return value instead of calling ``sys.exit``. Commands that report
+        # failure through a code (`ledger`) hand it back here; every other
+        # command returns None and therefore exits 0.
+        rv = cli.main(args=argv, standalone_mode=False)
     except click.ClickException as exc:
         exc.show()
         return exc.exit_code
     except click.exceptions.Abort:
         click.echo("Aborted.", err=True)
         return 1
-    return 0
+    return rv if isinstance(rv, int) else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -167,5 +167,12 @@ def run_capture(*, trace: str, ledger_path: str, source: str | None) -> int:
             "before `ledgermem replay` so the baseline is meaningful.",
             err=True,
         )
-    click.echo(f"  next: ledgermem replay {trace} --ledger {ledger_path}")
+    # The replay command must carry the same --source the capture used: replay
+    # otherwise reads only LedgerMem trace JSONL and would fail on this native
+    # export ("invalid JSON"). With --source it reuses load_trace, so the
+    # printed next step is runnable as-is.
+    source_flag = f" --source {source}" if source else ""
+    click.echo(
+        f"  next: ledgermem replay {trace}{source_flag} --ledger {ledger_path}"
+    )
     return turn_id

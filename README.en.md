@@ -9,7 +9,7 @@
 
 **Capture memory rows and a question, replay with one row removed at a time and record output differences against a noise baseline.**
 
-`v0.9.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
+`v0.10.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
 
 [Website](https://ledgermem.lei6393.com) · [Demo record](docs/demo-results.json)
 
@@ -57,7 +57,7 @@ Complete inputs and execution steps are included in the commands above and the [
 .venv/bin/ledgermem capture tests/fixtures/sample_claude_mem_export.json --source claude-mem --ledger demo.db
 .venv/bin/ledgermem ledger --ledger demo.db
 ```
-Actual replay accepts JSONL with one `kind=turn` containing prompt, followed by `kind=row` records containing source, role and content. Use `ledgermem replay turn.jsonl --ledger run.db --baseline-samples 3 --ablation-samples 2`; `prune --ledger run.db --turn 1 --dry-run` lists candidates without deleting source storage.
+Actual replay accepts JSONL with one `kind=turn` containing prompt, followed by `kind=row` records containing source, role and content. Use `ledgermem replay turn.jsonl --ledger run.db --baseline-samples 3 --ablation-samples 2`, or pass the native export directly with `ledgermem replay <export> --source claude-mem|mem0` (the question and endpoint come from the `<export>.turn.json` sidecar); `prune --ledger run.db --turn 1 --dry-run` lists candidates without deleting source storage.
 
 ## Recorded demo
 

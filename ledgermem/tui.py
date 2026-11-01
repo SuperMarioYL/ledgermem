@@ -129,12 +129,14 @@ def inert_row_ids(ledger: Sequence[dict[str, Any]]) -> list[int]:
 # ---------------------------------------------------------------------------
 
 
-def render_text(turn_id: int, ledger: Sequence[dict[str, Any]]) -> str:
+def render_text(turn_id: int, ledger: Sequence[dict[str, Any]], *, ledger_path: str) -> str:
     """Render the ledger as a plain-text table (used when there is no TTY).
 
     This is what a ``ledgermem ledger | cat`` pipe or a CI capture sees, and it
     is exactly what the vhs demo tape records once, so the Textual chrome is not
-    required to prove the payoff.
+    required to prove the payoff. *ledger_path* is echoed into the prune hint:
+    ``prune --ledger`` defaults to ``ledger.db``, so a hint that omitted it would
+    point a user at the wrong database whenever the ledger lives elsewhere.
     """
     lines: list[str] = []
     lines.append(f"memory-influence ledger — turn #{turn_id}")
@@ -161,7 +163,8 @@ def render_text(turn_id: int, ledger: Sequence[dict[str, Any]]) -> str:
         ids = ", ".join(f"#{i}" for i in inert)
         lines.append(f"prune candidates (inert): {ids}")
         lines.append(
-            f"  -> list them: ledgermem prune --turn {turn_id} --dry-run"
+            f"  -> list them: ledgermem prune --ledger {ledger_path} "
+            f"--turn {turn_id} --dry-run"
         )
     return "\n".join(lines)
 
@@ -314,6 +317,13 @@ def run_ledger(*, ledger_path: str, turn_id: int | None = None) -> int:
                 err=True,
             )
             return 1
+        if store.get_turn(resolved) is None:
+            # An explicit --turn that does not exist must be an error, not an
+            # empty table: get_ledger returns [] for an unknown id and the
+            # callers below would report "no retrieved rows to show" for a turn
+            # that was never captured. Mirrors ``prune``'s unknown-turn guard.
+            click.echo(f"no turn #{resolved} found in {ledger_path}.", err=True)
+            return 1
         ledger = load_ledger(store, resolved)
     finally:
         store.close()
@@ -325,7 +335,7 @@ def run_ledger(*, ledger_path: str, turn_id: int | None = None) -> int:
     # Headless / piped: emit the text table and return (keeps the demo + CI
     # deterministic and lets `ledgermem ledger | less` work).
     if not sys.stdout.isatty():
-        click.echo(render_text(resolved, ledger))
+        click.echo(render_text(resolved, ledger, ledger_path=ledger_path))
         return 0
 
     try:
@@ -335,7 +345,7 @@ def run_ledger(*, ledger_path: str, turn_id: int | None = None) -> int:
             f"could not start the TUI ({exc}); falling back to text output.\n",
             err=True,
         )
-        click.echo(render_text(resolved, ledger))
+        click.echo(render_text(resolved, ledger, ledger_path=ledger_path))
         return 0
 
     app.run()
