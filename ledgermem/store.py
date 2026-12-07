@@ -46,8 +46,9 @@ MEMORY_ROLES = ("observation", "summary", "prompt")
 #: How a per-row output delta was measured (see :mod:`ledgermem.metrics`).
 #: Every advertised kind is implemented in ``metrics.DELTA_METRICS`` so a
 #: ``delta_kind`` the store accepts can actually be computed. ``token_logprob``
-#: is a known-but-unimplemented kind: it raises a clear message (it needs
-#: logprobs in the replay response) rather than crashing as "unknown metric".
+#: is implemented too, but needs logprobs in the replay response: when the
+#: endpoint returns none, the ablation refuses the run with a clear message
+#: instead of certifying rows inert.
 DELTA_KINDS = ("token_logprob", "edit_distance", "tool_call_diff", "token_set_jaccard")
 
 #: The thresholded verdict for a single ablated row.

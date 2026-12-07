@@ -1511,3 +1511,123 @@ def test_replay_cli_threads_source(monkeypatch, tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.output
     assert captured["source"] == "claude-mem"
+
+
+# ---------------------------------------------------------------------------
+# v0.11.0 — fix-unmeasurable-baseline-all-inert
+# ---------------------------------------------------------------------------
+
+
+def test_saturated_noise_floor_reads_degenerate_not_inert() -> None:
+    """A floor at the metric's 1.0 maximum certifies nothing — so it certifies nothing.
+
+    Regression for fix-unmeasurable-baseline-all-inert: noise_floor returns
+    ``mean + sigma*spread`` unbounded while every delta metric is normalized to
+    0..1, so a floor >= 1.0 can never be cleared and every row read
+    ``unchanged`` — a confident all-inert ledger for an unmeasurable turn.
+    """
+    floor = noise_floor(["aaaa", "bbbb", "cccc"])
+    assert floor.value >= 1.0
+    result = classify_delta("aaaa", "bbbb", floor)
+    assert result.verdict == "degenerate"
+    assert result.delta_score == pytest.approx(1.0)
+    assert result.confidence == 0.0
+    assert multi_sample_verdict("aaaa", ["bbbb", "cccc"], floor).verdict == "degenerate"
+
+
+class DriftingClient:
+    """An unstable endpoint: two very different replies, alternating.
+
+    The baseline replays therefore disagree by the whole metric range, which is
+    how ``mean + sigma*spread`` overshoots 1.0 on a real temperature>0 endpoint.
+    """
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def complete(self, messages: list[dict[str, str]], **overrides: object) -> ChatResult:
+        self.calls += 1
+        text = "0123456789" if self.calls % 2 else "abcdefghij"
+        return ChatResult(
+            text=text,
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            model="stub",
+            finish_reason="stop",
+            raw={},
+        )
+
+
+def test_ablate_turn_with_jittery_baseline_claims_no_inert_rows() -> None:
+    """An unmeasurable baseline must not yield a single ``unchanged`` row."""
+    trace = read_trace(FIXTURE)
+    _, floor, results = ablation.ablate_turn(
+        trace, DriftingClient(), baseline_samples=3
+    )
+    assert floor.value >= 1.0
+    counts = ablation.summarize(results)
+    assert counts["unchanged"] == 0
+    assert counts["degenerate"] == len(results)
+
+
+def test_empty_baseline_reads_degenerate_not_inert() -> None:
+    """A blank baseline (reasoning-only endpoint) is unresolved, never inert.
+
+    Before the fix the degenerate branch required a NON-degenerate baseline, so
+    an identical blank ablated reply scored 0.0 and every row read inert.
+    """
+    floor = NoiseFloor(mean=0.0, spread=0.0, value=0.02, samples=3)
+    assert classify_delta("", "", floor).verdict == "degenerate"
+    assert classify_delta("", "a real answer", floor).verdict == "degenerate"
+    assert classify_delta("   ", "   ", floor).verdict == "degenerate"
+    # A measurable baseline keeps its existing verdicts.
+    assert classify_delta("answer", "answer", floor).verdict == "unchanged"
+    assert classify_delta("answer", "something else", floor).verdict == "changed"
+
+
+# ---------------------------------------------------------------------------
+# v0.11.0 — fix-zero-row-replay-vacuous-shock
+# ---------------------------------------------------------------------------
+
+
+def test_shock_line_zero_rows_is_not_a_vacuous_all_clear() -> None:
+    """"0 of 0 ... never mattered" claims a result for a turn never measured."""
+    line = ablation.shock_line([])
+    assert "never mattered" not in line
+    assert "nothing to report" in line
+
+
+def test_run_replay_zero_rows_does_not_print_vacuous_shock(
+    tmp_path: Path, capsys
+) -> None:
+    """Replaying a turn with no retrieved rows reports honestly, at the source."""
+    trace_file = tmp_path / "zero.jsonl"
+    trace_file.write_text(
+        json.dumps(
+            {
+                "kind": "turn",
+                "prompt": "why did the build fail?",
+                "endpoint": {},
+                "turn_key": "zero-row",
+                "baseline_output": "",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    turn_id = ablation.run_replay(
+        trace=str(trace_file),
+        ledger_path=str(tmp_path / "zero.db"),
+        client_factory=lambda t, s, temp: StubClient(),
+    )
+    out = capsys.readouterr().out
+    assert "0 of 0" not in out
+    assert "nothing to report" in out
+
+    store = LedgerStore.open(str(tmp_path / "zero.db"))
+    try:
+        assert store.get_turn(turn_id) is not None
+        assert store.get_memory_rows(turn_id) == []
+    finally:
+        store.close()

@@ -104,8 +104,8 @@ class ReplayConfig:
 class ChatResult:
     """The assistant reply plus token usage for one completion.
 
-    ``tool_calls`` carries the parsed ``message.tool_calls`` array so a future
-    ``token_logprob``/structured-delta path can use it; when ``content`` is
+    ``tool_calls`` carries the parsed ``message.tool_calls`` array (so a
+    structured delta can read the emitted calls directly); when ``content`` is
     absent the names are rendered into ``text`` as ``tool_call:<name>`` so the
     string-delta metrics (incl. ``tool_call_diff``) still run instead of
     reading the turn as a degenerate blank.

@@ -41,7 +41,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-from ledgermem.adapters.base import MemoryAdapter, MemoryRowDict
+from ledgermem.adapters.base import (
+    MemoryAdapter,
+    MemoryRowDict,
+    export_section,
+    text_field,
+)
 from ledgermem.adapters.claude_mem import ClaudeMemAdapter
 from ledgermem.store import MEMORY_ROLES, MEMORY_SOURCES
 
@@ -66,16 +71,24 @@ class Mem0Adapter(MemoryAdapter):
 
     def rows_from_get_all(self, data: Any) -> list[MemoryRowDict]:
         # Accept both the documented {"results": [...]} shape and a bare list,
-        # so a user who already unwrapped results[] still works.
+        # so a user who already unwrapped results[] still works. Anything else
+        # (null, a string, a number) is a malformed dump: raise the documented
+        # ValueError rather than iterating it into an AttributeError, and
+        # validate every element is a JSON object for the same reason.
         if isinstance(data, dict):
-            results = data.get("results") or []
+            results = export_section(
+                data.get("results"), store="mem0", field="results"
+            )
         elif isinstance(data, list):
-            results = data
+            results = export_section(data, store="mem0", field="<top-level>")
         else:
-            results = []
+            raise ValueError(
+                f"mem0 export must be a JSON object or list, "
+                f"got {type(data).__name__}"
+            )
         out: list[MemoryRowDict] = []
         for item in results:
-            content = (item.get("memory") or "").strip()
+            content = text_field(item.get("memory")).strip()
             if not content:
                 continue
             out.append(

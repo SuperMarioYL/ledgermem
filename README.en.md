@@ -9,7 +9,7 @@
 
 **Capture memory rows and a question, replay with one row removed at a time and record output differences against a noise baseline.**
 
-`v0.10.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
+`v0.11.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
 
 [Website](https://ledgermem.lei6393.com) · [Demo record](docs/demo-results.json)
 

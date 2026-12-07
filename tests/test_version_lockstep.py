@@ -36,7 +36,7 @@ from ledgermem import __version__
 from ledgermem.cli import cli
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXPECTED = "0.10.0"
+EXPECTED = "0.11.0"
 
 
 def _version_file() -> str:

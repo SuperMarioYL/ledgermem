@@ -366,13 +366,47 @@ def classify_delta(
     scaled by the floor's spread (so a large movement over a *tight* baseline is
     more confident than the same movement over a jittery one).
 
+    A comparison that cannot discriminate — a degenerate baseline, or a floor at
+    the metric's ``1.0`` maximum — is ``degenerate`` (unresolved), never
+    ``unchanged``: "inert" is a claim the measurement has to earn.
+
     For the ``token_logprob`` kind the "outputs" are the parsed logprob
     carriers (lists), not strings; see :func:`token_logprob_distance`.
     """
     floor_value = floor.value if isinstance(floor, NoiseFloor) else float(floor)
     spread = floor.spread if isinstance(floor, NoiseFloor) else 0.0
 
-    if _is_degenerate(ablated_output) and not _is_degenerate(baseline_output):
+    # The baseline is what every verdict is measured against. When it is itself
+    # degenerate (a blank reply, or an empty logprob carrier), the comparison
+    # cannot discriminate: an identical blank ablated reply scores 0.0 and would
+    # read ``unchanged``, certifying every row inert on the strength of a
+    # baseline that answered nothing. Report unresolved instead.
+    if _is_degenerate(baseline_output):
+        return DeltaResult(
+            delta_score=1.0,
+            verdict=VERDICT_DEGENERATE,
+            confidence=0.0,
+            floor=floor_value,
+            kind=kind,
+        )
+
+    # Every delta metric is normalized to 0..1, so a noise floor at (or past)
+    # that maximum can never be cleared by ANY ablated delta: a jittery baseline
+    # whose replays already differ by the whole range would otherwise mark every
+    # row inert — the false all-inert ledger this tool exists to prevent.
+    # ``noise_floor`` derives ``mean + sigma * spread`` unbounded, so this is
+    # reachable at the default --baseline-samples 3 against a non-deterministic
+    # endpoint. Such a turn is unmeasurable: unresolved, never inert.
+    if floor_value >= 1.0:
+        return DeltaResult(
+            delta_score=compute_delta(baseline_output, ablated_output, kind),
+            verdict=VERDICT_DEGENERATE,
+            confidence=0.0,
+            floor=floor_value,
+            kind=kind,
+        )
+
+    if _is_degenerate(ablated_output):
         return DeltaResult(
             delta_score=1.0,
             verdict=VERDICT_DEGENERATE,

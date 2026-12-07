@@ -9,7 +9,7 @@
 
 **捕获记忆行与问题，逐行留出后重放，并用带噪声参考的输出差异记录影响。**
 
-`v0.10.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
+`v0.11.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
 
 [Website](https://ledgermem.lei6393.com) · [Demo record](docs/demo-results.json)
 

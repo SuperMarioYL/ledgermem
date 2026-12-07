@@ -169,6 +169,15 @@ def shock_line(results: Sequence[tuple[int, DeltaResult, str]]) -> str:
     e.g. "9 of 12 retrieved rows never mattered on this turn."
     """
     total = len(results)
+    if total == 0:
+        # No rows were ablated, so no row was shown inert. A "0 of 0 ... never
+        # mattered" headline would read as an all-clear for a turn that was
+        # never measured (a captured turn with no retrieved rows, or a native
+        # export whose only records were the skipped sessions[] metadata).
+        return (
+            "No retrieved memory rows were ablated — nothing to report "
+            "(a turn with no rows cannot prove any row inert)."
+        )
     counts = summarize(results)
     inert = counts[VERDICT_UNCHANGED]
     return (

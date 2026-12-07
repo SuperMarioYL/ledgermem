@@ -376,3 +376,115 @@ def test_read_trace_still_accepts_integer_external_id(tmp_path: Path) -> None:
     )
     trace = read_trace(path)
     assert trace.rows[0]["external_id"] == 101
+
+
+# ---------------------------------------------------------------------------
+# v0.11.0 — fix-native-adapter-malformed-export-traceback
+# ---------------------------------------------------------------------------
+
+
+def test_claude_mem_non_object_export_is_valueerror() -> None:
+    """A JSON array / primitive export is a ValueError, not an AttributeError.
+
+    Regression for fix-native-adapter-malformed-export-traceback: rows_from_export
+    called data.get on the parsed export, so an export like ``[]`` reached
+    ``'list' object has no attribute 'get'`` — an AttributeError outside
+    capture.load_trace's ValueError guard, i.e. a raw CLI traceback.
+    """
+    import pytest
+
+    adapter = ClaudeMemAdapter()
+    for bad in ([], None, "oops", 3):
+        with pytest.raises(ValueError, match="export must be a JSON object"):
+            adapter.rows_from_export(bad)  # type: ignore[arg-type]
+
+
+def test_claude_mem_non_list_section_is_valueerror() -> None:
+    """A present but non-list section is a named ValueError, not iteration junk."""
+    import pytest
+
+    with pytest.raises(ValueError, match="'observations' must be a list"):
+        ClaudeMemAdapter().rows_from_export({"observations": "oops"})
+    with pytest.raises(ValueError, match="'summaries' must be a list"):
+        ClaudeMemAdapter().rows_from_export({"summaries": {"request": "x"}})
+
+
+def test_claude_mem_non_object_section_item_is_valueerror() -> None:
+    """A null/string/array element is a named ValueError (field + index)."""
+    import pytest
+
+    with pytest.raises(
+        ValueError, match=r"observations\[0\] must be a JSON object"
+    ):
+        ClaudeMemAdapter().rows_from_export({"observations": [None]})
+    with pytest.raises(
+        ValueError, match=r"prompts\[1\] must be a JSON object"
+    ):
+        ClaudeMemAdapter().rows_from_export(
+            {"prompts": [{"text": "ok"}, ["not-a-row"]]}
+        )
+
+
+def test_claude_mem_non_string_text_field_is_coerced() -> None:
+    """A numeric/object text field maps to str content instead of crashing."""
+    rows = ClaudeMemAdapter().rows_from_export(
+        {"observations": [{"id": 7, "text": 12345}]}
+    )
+    assert [r["content"] for r in rows] == ["12345"]
+    rows = ClaudeMemAdapter().rows_from_export(
+        {"observations": [{"id": 8, "narrative": {"body": "structured"}}]}
+    )
+    assert rows[0]["content"] == str({"body": "structured"})
+
+
+def test_mem0_malformed_results_is_valueerror() -> None:
+    """mem0 validates the dump shape: no AttributeError from .get/.strip."""
+    import pytest
+
+    adapter = Mem0Adapter()
+    for bad in (None, "oops", 3):
+        with pytest.raises(ValueError, match="must be a JSON object or list"):
+            adapter.rows_from_get_all(bad)
+    with pytest.raises(ValueError, match="'results' must be a list"):
+        adapter.rows_from_get_all({"results": "oops"})
+    with pytest.raises(ValueError, match=r"results\[0\] must be a JSON object"):
+        adapter.rows_from_get_all({"results": [None]})
+    # A non-string `memory` is coerced to str content, never dropped by a crash.
+    rows = adapter.rows_from_get_all(
+        {"results": [{"id": 1, "memory": {"nested": "x"}}]}
+    )
+    assert [r["content"] for r in rows] == [str({"nested": "x"})]
+
+
+def test_capture_non_object_export_is_clickexception(tmp_path: Path) -> None:
+    """`ledgermem capture bad.json --source claude-mem` fails one-line, no traceback."""
+    from click.testing import CliRunner
+
+    from ledgermem import capture
+    from ledgermem.cli import cli
+    import click
+    import pytest
+
+    export = tmp_path / "export.json"
+    export.write_text("[]\n", encoding="utf-8")
+
+    with pytest.raises(click.ClickException, match="export must be a JSON object"):
+        capture.run_capture(
+            trace=str(export),
+            ledger_path=str(tmp_path / "ledger.db"),
+            source="claude-mem",
+        )
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "capture",
+            str(export),
+            "--source",
+            "claude-mem",
+            "--ledger",
+            str(tmp_path / "ledger.db"),
+        ],
+    )
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output

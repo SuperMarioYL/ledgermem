@@ -102,3 +102,47 @@ class MemoryAdapter(ABC):
 
     def __repr__(self) -> str:  # pragma: no cover - trivial
         return f"<{type(self).__name__} source={self.source!r}>"
+
+
+def export_section(
+    value: Any, *, store: str, field: str
+) -> list[dict[str, Any]]:
+    """Validate one section of a native export as a list of JSON objects.
+
+    ``None`` (a section the export omits) reads as an empty list; a present
+    value that is not a list, or an element that is not a JSON object, raises
+    ``ValueError`` naming the store/field/index. The concrete adapters call this
+    instead of ``.get``-ing straight into an unvalidated export: a JSON array,
+    a string section, or a ``null`` element is accepted by ``json.loads`` and
+    then crashes with ``AttributeError``, which is not in
+    :func:`ledgermem.capture.load_trace`'s caught tuple, so the CLI would print
+    a raw traceback instead of its one-line ``ClickException``.
+    """
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(
+            f"{store} export field {field!r} must be a list, "
+            f"got {type(value).__name__}"
+        )
+    for index, item in enumerate(value):
+        if not isinstance(item, dict):
+            raise ValueError(
+                f"{store} export {field}[{index}] must be a JSON object, "
+                f"got {type(item).__name__}"
+            )
+    return value
+
+
+def text_field(value: Any) -> str:
+    """Coerce a native text field to the ``str`` content contract.
+
+    ``None`` -> ``""``; a non-string value (a number, a nested object) ->
+    ``str(value)``. Adapters concatenate and ``.strip()`` this text, so a
+    JSON-typed field that is not a string must not raise ``AttributeError``
+    mid-export; the row is still mapped (never silently dropped) with the
+    best available textual form.
+    """
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else str(value)

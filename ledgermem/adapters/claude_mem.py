@@ -33,7 +33,7 @@ import json
 from pathlib import Path
 from typing import Any, Iterable
 
-from ledgermem.adapters.base import MemoryAdapter, MemoryRowDict
+from ledgermem.adapters.base import MemoryAdapter, MemoryRowDict, export_section, text_field
 
 
 def _str_id(value: Any) -> str | None:
@@ -81,10 +81,7 @@ def _summary_content(row: dict[str, Any]) -> str:
     """Select + concatenate a SessionSummaryRow into injected-prompt text."""
     parts: list[str] = []
     for key, label in _SUMMARY_FIELDS:
-        value = row.get(key)
-        if value is None:
-            continue
-        text = value.strip() if isinstance(value, str) else str(value).strip()
+        text = text_field(row.get(key)).strip()
         if text:
             parts.append(f"{label}: {text}")
     return "\n".join(parts)
@@ -114,12 +111,40 @@ class ClaudeMemAdapter(MemoryAdapter):
         """Normalize an already-parsed ``export.json`` dict.
 
         Split out so :mod:`ledgermem.capture` (and tests) can feed a dict
-        without a file round-trip.
+        without a file round-trip. The shape is validated here (a non-object
+        export, a non-list section, or a non-object element raises
+        ``ValueError``) because this method owns the claude-mem format: without
+        it, ``data.get`` / ``obs.get`` on a JSON array or string section is an
+        ``AttributeError`` that escapes capture's ValueError guard as a raw
+        traceback.
         """
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"claude-mem export must be a JSON object, "
+                f"got {type(data).__name__}"
+            )
         rows: list[MemoryRowDict] = []
-        rows.extend(self._observations(data.get("observations") or []))
-        rows.extend(self._summaries(data.get("summaries") or []))
-        rows.extend(self._prompts(data.get("prompts") or []))
+        rows.extend(
+            self._observations(
+                export_section(
+                    data.get("observations"), store="claude-mem", field="observations"
+                )
+            )
+        )
+        rows.extend(
+            self._summaries(
+                export_section(
+                    data.get("summaries"), store="claude-mem", field="summaries"
+                )
+            )
+        )
+        rows.extend(
+            self._prompts(
+                export_section(
+                    data.get("prompts"), store="claude-mem", field="prompts"
+                )
+            )
+        )
         # sessions[] is intentionally NOT read — it is SDK-session metadata.
         return rows
 
@@ -129,7 +154,9 @@ class ClaudeMemAdapter(MemoryAdapter):
         out: list[MemoryRowDict] = []
         for obs in observations:
             # content = text, falling back to narrative.
-            content = (obs.get("text") or obs.get("narrative") or "").strip()
+            content = (
+                text_field(obs.get("text")) or text_field(obs.get("narrative"))
+            ).strip()
             if not content:
                 continue
             raw = dict(obs)
@@ -170,12 +197,10 @@ class ClaudeMemAdapter(MemoryAdapter):
         for prompt in prompts:
             # A prompt row's text field varies; try the common ones.
             content = (
-                prompt.get("text")
-                or prompt.get("prompt")
-                or prompt.get("content")
-                or ""
-            )
-            content = content.strip() if isinstance(content, str) else str(content)
+                text_field(prompt.get("text"))
+                or text_field(prompt.get("prompt"))
+                or text_field(prompt.get("content"))
+            ).strip()
             if not content:
                 continue
             out.append(

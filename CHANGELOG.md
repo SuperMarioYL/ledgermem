@@ -10,6 +10,59 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Native adapters for further stores (claude-mem is native as of v0.4.0).
 - Hosted team tier: shared-store dead-row cost dashboard + a CI "proof-of-use" gate.
 
+## [0.11.0] - 2026-12-08
+
+Three correctness fixes and one documentation fix on the input and verdict
+lanes, all found by a post-ship source audit of the v0.10.0 tag (no open issues,
+no feature requests; a fix-led minor). The theme: "inert" is a claim the
+measurement has to earn — a row is only provably dead when the comparison could
+actually discriminate.
+
+### Fixed
+- **a malformed native export crashed with a raw `AttributeError`
+  (`fix-native-adapter-malformed-export-traceback`).** The adapters assumed
+  their export's shape: `ClaudeMemAdapter.rows_from_export` called `data.get`
+  on whatever `json.loads` produced, its section mappers called `.get`/`.strip`
+  on every element, and `Mem0Adapter.rows_from_get_all` did the same for
+  `results[]`. A JSON array export (`[]`), a non-list section
+  (`{"observations": "oops"}`), a `null` element (`{"results": [null]}`), or a
+  non-string text field therefore raised `AttributeError` — outside
+  `capture.load_trace`'s caught tuple — so `ledgermem capture <export>
+  --source claude-mem|mem0` printed a traceback instead of the documented
+  one-line error. The adapters now validate at their own boundary
+  (`export_section` / `text_field` in `adapters/base.py`) and raise a
+  message-bearing `ValueError` that becomes the usual `ClickException`; a
+  non-string text field maps to `str` content instead of being dropped.
+- **an unmeasurable baseline manufactured an all-inert ledger
+  (`fix-unmeasurable-baseline-all-inert`).** `noise_floor` returns
+  `mean + sigma*spread` with no upper bound while every delta metric is
+  normalized to 0..1, so a jittery baseline (reachable at the default
+  `--baseline-samples 3` against a temperature>0 endpoint) yields a floor >= 1.0
+  that no ablated delta can clear: every row read `unchanged` and `replay`
+  printed "N of N retrieved rows never mattered". Separately, the degenerate
+  branch required a *non*-degenerate baseline, so a blank baseline reply (a
+  reasoning-only endpoint, `content: ""` with no tool calls) made an identical
+  blank ablated reply score 0.0 — again inert. `classify_delta` now returns
+  `degenerate` (unresolved) for both: a degenerate baseline, or a floor at the
+  metric's 1.0 maximum. Inert rows stay provably inert; the unmeasurable turn is
+  reported as unresolved instead of an all-clear.
+- **`replay` printed a vacuous "0 of 0 retrieved rows never mattered"
+  (`fix-zero-row-replay-vacuous-shock`).** `shock_line` always rendered the
+  "N of M ... never mattered" headline, so a turn with no retrieved rows (a
+  captured turn without rows, or a claude-mem export whose only records were the
+  skipped `sessions[]` metadata) displayed a bold all-clear for a turn that was
+  never measured, at exit 0, while `prune` reported that same turn honestly.
+  `shock_line` now says nothing was ablated and that a rowless turn cannot prove
+  any row inert.
+
+### Quality
+- **stale `token_logprob` module docs (`quality-stale-token-logprob-docs`).**
+  `store.py` still described `token_logprob` as a "known-but-unimplemented kind"
+  that "raises a clear message", and `replay_client.ChatResult` called
+  `tool_calls` future use. Both shipped in v0.7.0: the kind is registered, the
+  ablation requests logprobs and reads `ChatResult.logprobs`. Docs now describe
+  the shipped behaviour; no behaviour change.
+
 ## [0.10.0] - 2026-11-02
 
 Four correctness fixes and one test-coverage fix on the CLI reporting and
@@ -416,6 +469,7 @@ First public release — the retrieval-attribution primitive, end to end.
   (`docs/mock_endpoint.py`); CI (`ci` / `release` / `demo` workflows).
 
 [Unreleased]: https://github.com/SuperMarioYL/ledgermem/compare/v0.5.0...HEAD
+[0.11.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.11.0
 [0.5.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.5.0
 [0.4.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.4.0
 [0.3.0]: https://github.com/SuperMarioYL/ledgermem/releases/tag/v0.3.0
